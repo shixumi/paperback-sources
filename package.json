@@ -1,0 +1,22 @@
+{
+  "name": "paperback-three-sources-08",
+  "version": "0.8.0",
+  "private": true,
+  "repositoryName": "Kagane, Atsumaru, and Comix",
+  "description": "Three manga sources for the Paperback 0.8 App Store release",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "build": "paperback bundle",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@paperback/toolchain": "0.8.7",
+    "@paperback/types": "0.8.7",
+    "cheerio": "^1.0.0-rc.12",
+    "html-entities": "^2.5.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}

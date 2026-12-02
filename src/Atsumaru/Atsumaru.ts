@@ -1,0 +1,264 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
+import type { CheerioAPI } from "cheerio";
+import {
+    Application, Capability, ContentRating, DiscoverSectionType, PaperbackInterceptor,
+    PopmangoSource, URL, inputRow, sourceInfo, type Chapter, type ChapterDetails, type DiscoverSection,
+    type DiscoverSectionItem, type InterceptedRequest, type PagedResults, type SearchQuery,
+    type SearchResultItem, type SourceManga, type TagSection, type MenuSection,
+} from "../../common";
+import { PREFERRED_GROUP_KEY, preferTranslation } from "../../common/ChapterPreference";
+import { HttpStatusError } from "../../common/Runtime";
+import type {
+    AtsuChaptersResponse, AtsuFiltersResponse, AtsuInfiniteResponse, AtsuMangaDetails, AtsuMangaPageResponse,
+    AtsuReadChapterResponse, AtsuSearchResponse,
+} from "./models";
+
+const SITE = "https://atsu.moe";
+const CDN = "https://cdn.atsu.moe";
+const PAGE_SIZE = 20;
+const FILTER_CACHE_KEY = "atsumaru_search_filters";
+const FILTER_CACHE_AGE_MS = 60 * 60 * 1000;
+const SECTIONS = [
+    { id: "popular", title: "Popular", type: DiscoverSectionType.simpleCarousel },
+    { id: "recentlyUpdated", title: "Recently Updated", type: DiscoverSectionType.simpleCarousel },
+];
+const SEARCH_FILTERS = [
+    { id: "type", title: "Format", key: "types" },
+    { id: "genreIds", title: "Genre", key: "genres" },
+    { id: "status", title: "Publication status", key: "statuses" },
+] as const;
+
+export const AtsumaruInfo = {
+    ...sourceInfo({
+        name: "Atsumaru",
+        description: "Search and read comics from atsu.moe.",
+        version: "0.2.1",
+        icon: "icon.png",
+        language: "English",
+        websiteBaseURL: SITE,
+        contentRating: ContentRating.EVERYONE,
+        capabilities: [Capability.CHAPTERS, Capability.HOME_PAGE, Capability.CLOUDFLARE, Capability.SETTINGS],
+    }),
+    author: "Inkdex / 0.8 port",
+    authorWebsite: "https://github.com/inkdex/general-extensions",
+};
+
+class AtsuInterceptor extends PaperbackInterceptor {
+    override async interceptRequest(request: InterceptedRequest): Promise<InterceptedRequest> {
+        return {
+            ...request,
+            headers: {
+                ...request.headers,
+                referer: `${SITE}/`,
+                "user-agent": await Application.getDefaultUserAgent(),
+            },
+        };
+    }
+}
+
+function cover(path: string | undefined): string {
+    if (!path) return "";
+    if (/^https?:\/\//i.test(path)) return path;
+    return `${CDN}${path.startsWith("/") ? path : `/static/${path}`}`;
+}
+
+function pageNumber(metadata: unknown): number {
+    if (typeof metadata !== "object" || metadata === null || !("page" in metadata)) return 1;
+    const page = metadata.page;
+    return typeof page === "number" && Number.isSafeInteger(page) && page > 0 ? page : 1;
+}
+
+function contentRating(isAdult: boolean, rating?: string | null): ContentRating {
+    if (isAdult || rating === "Erotica" || rating === "Pornographic") return ContentRating.ADULT;
+    return rating === "Suggestive" ? ContentRating.MATURE : ContentRating.EVERYONE;
+}
+
+async function json<T>(url: string): Promise<T> {
+    const text = await Application.fetchText({ url });
+    try {
+        return JSON.parse(text) as T;
+    } catch {
+        throw new Error("Atsumaru returned an unreadable response.");
+    }
+}
+
+function searchFilter(query: SearchQuery): string {
+    const clauses = ["medium:=Comic", "isAdult:=false"];
+    for (const { id } of SEARCH_FILTERS) {
+        const prefix = `${id}:`;
+        const values = query.includedTags.filter((tag) => tag.id.startsWith(prefix)).map((tag) => tag.id.slice(prefix.length));
+        const valid = [...new Set(values)].filter((value) => /^[\w -]+$/.test(value));
+        if (valid.length === 0) continue;
+        if (id === "genreIds") {
+            clauses.push(...valid.filter((value) => /^\d+$/.test(value)).map((value) => `genreIds:=${value}`));
+        } else {
+            if (id === "type" && valid.includes("Manhwa") && !valid.includes("Manwha")) valid.push("Manwha");
+            clauses.push(`${id}:=[${valid.map((value) => `\`${value}\``).join(",")}]`);
+        }
+    }
+    return clauses.join(" && ");
+}
+
+function episodeKey(chapter: Chapter): string | undefined {
+    const title = chapter.title?.trim() ?? "";
+    const label = /^(chapter|ch|episode|ep)\.?\s*#?\s*(\d+(?:\.\d+)?)(?!\w|\.\d)/i.exec(title);
+    if (!label?.[1] || Number(label[2]) !== chapter.chapNum) return undefined;
+
+    const suffix = title.slice(label[0].length);
+    // A split chapter or volume label can denote a different upload even when the numbers agree.
+    if (/\b(?:part|pt|vol(?:ume)?|book)\.?\s*(?:\d+|[ivxlcdm]+)\b/i.test(suffix)) return undefined;
+    const seasons = [...suffix.matchAll(/\b(?:s|season\s*)(\d+)\b/gi)];
+    if (seasons.length > 1) return undefined;
+    const kind = /^ch/i.test(label[1]) ? "chapter" : "episode";
+    return `${kind}:${seasons[0]?.[1] ?? ""}`;
+}
+
+export class Atsumaru extends PopmangoSource {
+    constructor(cheerio: CheerioAPI) {
+        super(cheerio, {
+            domain: SITE,
+            interceptor: new AtsuInterceptor(),
+            settingsKeys: [PREFERRED_GROUP_KEY, FILTER_CACHE_KEY],
+        });
+    }
+
+    override getMangaShareUrl(mangaId: string): string {
+        return URL(SITE).addPathComponent("manga").addPathComponent(mangaId).build();
+    }
+
+    override getSettingsSections(): MenuSection[] {
+        return [{
+            id: "reading",
+            header: "Chapter translations",
+            footer: "Enter the group name as it appears in the chapter list. Leave blank to use the regular order.",
+            rows: [inputRow(PREFERRED_GROUP_KEY, {
+                label: "Preferred group",
+                get: () => this.settings.string(PREFERRED_GROUP_KEY, ""),
+                set: (value) => this.settings.set(PREFERRED_GROUP_KEY, value),
+            })],
+        }];
+    }
+
+    override async getFilterSections(): Promise<TagSection[]> {
+        return this.settings.remembered<TagSection[]>(FILTER_CACHE_KEY, FILTER_CACHE_AGE_MS, async () => {
+            const filters = await json<AtsuFiltersResponse>(`${SITE}/api/explore/availableFilters`);
+            const sections = SEARCH_FILTERS.flatMap(({ id, title, key }) => {
+                const options = filters?.[key];
+                if (!Array.isArray(options)) throw new Error("Atsumaru did not return search filter options.");
+                const tags = options.filter((option) => typeof option?.id === "string" && typeof option.name === "string")
+                    .map((option) => ({ id: `${id}:${option.id}`, title: option.name }));
+                return tags.length ? [{ id, title, tags }] : [];
+            });
+            if (sections.length === 0) throw new Error("Atsumaru did not return search filter options.");
+            return sections;
+        }).catch(() => []);
+    }
+
+    private async getTitlePage(mangaId: string): Promise<AtsuMangaDetails> {
+        const html = await Application.fetchText({ url: this.getMangaShareUrl(mangaId) });
+        const data = html.match(/window\.mangaPage\s*=\s*({[\s\S]*?});/)?.[1];
+        if (!data) throw new Error("Atsumaru did not return title details.");
+        return (JSON.parse(data) as AtsuMangaPageResponse).mangaPage;
+    }
+
+    override async getDiscoverSections(): Promise<DiscoverSection[]> {
+        return SECTIONS;
+    }
+
+    override async getDiscoverSectionItems(section: DiscoverSection, metadata: unknown): Promise<PagedResults<DiscoverSectionItem>> {
+        if (!SECTIONS.some(({ id }) => id === section.id)) return { items: [] };
+        const page = pageNumber(metadata);
+        const url = URL(SITE).addPathComponent("api/home2").addPathComponent(section.id)
+            .setQueryItem("offset", (page - 1) * PAGE_SIZE).setQueryItem("limit", PAGE_SIZE)
+            .setQueryItem("mediums", "Comic").setQueryItem("contentRatings", "Safe,Suggestive").build();
+        const result = await json<AtsuInfiniteResponse>(url);
+        return {
+            items: result.items.map((item) => ({
+                mangaId: item.id,
+                title: item.title,
+                imageUrl: cover(item.mediumImage ?? item.smallImage ?? item.image),
+                subtitle: item.type === "Manwha" ? "Manhwa" : item.type,
+            })),
+            metadata: result.items.length === PAGE_SIZE ? { page: page + 1 } : undefined,
+        };
+    }
+
+    override async getSearchResultItems(query: SearchQuery, metadata: unknown): Promise<PagedResults<SearchResultItem>> {
+        const page = pageNumber(metadata);
+        const url = URL(SITE).addPathComponent("collections/manga/documents/search")
+            .setQueryItem("q", query.title?.trim() || "*")
+            .setQueryItem("query_by", "title,englishTitle,otherNames,authors")
+            .setQueryItem("filter_by", searchFilter(query))
+            .setQueryItem("page", page).setQueryItem("per_page", PAGE_SIZE).build();
+        const result = await json<AtsuSearchResponse>(url);
+        const hits = result.hits ?? [];
+        return {
+            items: hits.map(({ document }) => ({
+                mangaId: document.id,
+                title: document.englishTitle || document.title,
+                imageUrl: cover(document.posterMedium ?? document.posterSmall ?? document.poster),
+                subtitle: document.type === "Manwha" ? "Manhwa" : document.type,
+                contentRating: contentRating(document.isAdult, document.mbContentRating),
+            })),
+            metadata: hits.length > 0 && page * PAGE_SIZE < result.found ? { page: page + 1 } : undefined,
+        };
+    }
+
+    override async getMangaInfo(mangaId: string): Promise<SourceManga> {
+        const manga = await this.getTitlePage(mangaId);
+        const title = manga.englishTitle || manga.title;
+        return {
+            mangaId,
+            mangaInfo: {
+                primaryTitle: title,
+                secondaryTitles: [...new Set([manga.title, ...(manga.otherNames ?? [])])]
+                    .filter((name) => Boolean(name) && name !== title),
+                thumbnailUrl: cover(manga.poster?.mediumImage ?? manga.poster?.smallImage ?? manga.poster?.image),
+                synopsis: manga.synopsis ?? "",
+                status: manga.status ?? "Unknown",
+                author: manga.authors?.map(({ name }) => name).join(", ") || undefined,
+                contentRating: contentRating(manga.isAdult, manga.mbContentRating),
+            },
+        };
+    }
+
+    override async getChapterList(sourceManga: SourceManga): Promise<Chapter[]> {
+        const manga = await this.getTitlePage(sourceManga.mangaId);
+        const groups = new Map((manga.scanlators ?? []).map(({ id, name }) => [id, name]));
+        const url = URL(SITE).addPathComponent("api/manga/allChapters").setQueryItem("mangaId", manga.id).build();
+        const result = await json<AtsuChaptersResponse>(url);
+        const sorted = [...result.chapters].sort((a, b) => a.number - b.number);
+        const chapters = sorted.map((chapter, index): Chapter => ({
+            chapterId: chapter.id,
+            sourceManga,
+            chapNum: chapter.number,
+            title: chapter.title,
+            publishDate: new Date(chapter.createdAt),
+            langCode: "en",
+            group: groups.get(chapter.scanlationMangaId ?? ""),
+            sortingIndex: index + 1,
+        }));
+        return preferTranslation(
+            chapters,
+            this.settings.string(PREFERRED_GROUP_KEY, ""),
+            (chapter) => chapter.group ? [chapter.group] : [],
+            episodeKey,
+        );
+    }
+
+    override async getPages(chapter: Chapter): Promise<ChapterDetails> {
+        const manga = await this.getTitlePage(chapter.sourceManga.mangaId);
+        const url = URL(SITE).addPathComponent("api/read/chapter").setQueryItem("mangaId", manga.id)
+            .setQueryItem("chapterId", chapter.chapterId).build();
+        const result = await json<AtsuReadChapterResponse>(url).catch((error: unknown) => {
+            if (error instanceof HttpStatusError && error.missing) {
+                throw new Error("Atsumaru no longer lists this chapter. Refresh the title and choose an available chapter.");
+            }
+            throw error;
+        });
+        const pages = [...(result.readChapter?.pages ?? [])].sort((a, b) => a.number - b.number).map((page) => cover(page.image));
+        if (pages.length === 0 || pages.some((page) => !page)) throw new Error("Atsumaru returned no readable pages. Refresh the title or choose another translation.");
+        return { id: chapter.chapterId, mangaId: chapter.sourceManga.mangaId, pages };
+    }
+}
