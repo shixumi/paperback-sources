@@ -13,6 +13,7 @@ const plain = (value) => structuredClone(value);
 
 function loadSource(id, route, initialState = [], parser = cheerio) {
     const store = new Map(initialState);
+    const responseInterceptorErrors = [];
     let now = Date.now();
     class TestDate extends Date {
         static now() { return now; }
@@ -34,7 +35,12 @@ function loadSource(id, route, initialState = [], parser = cheerio) {
             async schedule(request) {
                 const outbound = await options.interceptor.interceptRequest(request);
                 const response = await route(new URL(outbound.url), outbound);
-                return options.interceptor.interceptResponse({ ...response, request: outbound });
+                try {
+                    return await options.interceptor.interceptResponse({ ...response, request: outbound });
+                } catch (error) {
+                    responseInterceptorErrors.push(error);
+                    throw error;
+                }
             },
         }),
     };
@@ -43,6 +49,7 @@ function loadSource(id, route, initialState = [], parser = cheerio) {
     return {
         source: new context.Sources[id](parser),
         reopen: () => new context.Sources[id](parser),
+        responseInterceptorErrors,
         advance: (ms) => { now += ms; },
     };
 }
@@ -252,18 +259,28 @@ test('Kagane refreshes a stale reader session once and distinguishes missing cha
     assert.equal(tokenRequests, 2);
 });
 
-test('Kagane opens the selected host for verification and stops the challenged request', async () => {
+test('Kagane reports API challenges outside the response interceptor and retries after verification', async () => {
     const mirror = 'https://kagane.org/';
     const requests = [];
-    const { source } = loadSource('Kagane', (url, request) => {
+    let challenged = true;
+    const { source, responseInterceptorErrors } = loadSource('Kagane', (url, request) => {
         requests.push(url.href);
         assert.equal(request.headers.referer, mirror);
-        return { status: 403, headers: { 'cf-mitigated': 'challenge' }, data: 'Just a moment' };
+        if (!challenged) return json({ title: 'Test title', age_rating: 'Safe' });
+        return url.pathname === '/api/integrity'
+            ? { status: 403, headers: { 'cf-mitigated': 'challenge' }, data: 'Just a moment' }
+            : { status: 503, headers: { 'content-type': 'text/html' }, data: '<html><title>Just a moment</title></html>' };
     }, [['kagane_mirror', 'kagane.org']]);
 
     await assert.rejects(source.getChapterDetails('test-title', 'book-one'), /complete verification/);
     assert.deepEqual(requests, [`${mirror}api/integrity`]);
+    await assert.rejects(source.getMangaDetails('test-title'), /complete verification/);
+    assert.deepEqual(responseInterceptorErrors, []);
     assert.equal((await source.getCloudflareBypassRequestAsync()).url, mirror);
+
+    challenged = false;
+    assert.equal((await source.getMangaDetails('test-title')).id, 'test-title');
+    assert.equal(requests.filter((url) => url === `${mirror}api/v2/series/test-title`).length, 2);
 });
 
 test('Comix preview searches its public catalog and exposes the website link', async () => {
