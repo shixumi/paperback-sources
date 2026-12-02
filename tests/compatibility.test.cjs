@@ -1,17 +1,18 @@
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { test } = require('node:test');
+const { pathToFileURL } = require('node:url');
 const { runInNewContext } = require('node:vm');
 const cheerio = require('cheerio');
 
-const bundles = new URL('../bundles/', require('node:url').pathToFileURL(__filename));
+const bundles = new URL('../bundles/', pathToFileURL(__filename));
 const read = (path) => readFileSync(new URL(path, bundles));
 const json = (value) => ({ status: 200, headers: {}, data: JSON.stringify(value) });
 const html = (data) => ({ status: 200, headers: {}, data });
 const plain = (value) => structuredClone(value);
 
-function loadSource(id, route) {
-    const store = new Map();
+function loadSource(id, route, initialState = []) {
+    const store = new Map(initialState);
     let now = Date.now();
     class TestDate extends Date {
         static now() { return now; }
@@ -30,7 +31,11 @@ function loadSource(id, route) {
         createRequestManager: (options) => ({
             ...options,
             getDefaultUserAgent: async () => 'Paperback 0.8 test',
-            schedule: async (request) => ({ request, ...await route(new URL(request.url), request) }),
+            async schedule(request) {
+                const outbound = await options.interceptor.interceptRequest(request);
+                const response = await route(new URL(outbound.url), outbound);
+                return options.interceptor.interceptResponse({ ...response, request: outbound });
+            },
         }),
     };
     const context = { App: app, Date: TestDate };
@@ -62,6 +67,7 @@ test('the manifest ships the expected Paperback 0.8 sources and capabilities', (
         ['Kagane', { site: 'https://kagane.moe', chapters: true }],
         ['ComixPreview', { site: 'https://comix.to', chapters: false }],
     ]);
+    assert.deepEqual(manifest.sources.map(({ id }) => id).sort(), [...expected.keys()].sort());
     for (const [id, { site, chapters }] of expected) {
         const source = sources.get(id);
         assert.ok(source, `Installed source ID ${id} must remain available`);
@@ -71,6 +77,16 @@ test('the manifest ships the expected Paperback 0.8 sources and capabilities', (
         assert.ok(read(`${id}/source.js`).length > 0);
         assert.equal(read(`${id}/includes/${source.icon}`).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
     }
+});
+
+test('the generated Pages link installs the repository under its GitHub project URL', {
+    skip: !process.env.GITHUB_REPOSITORY,
+}, () => {
+    const [owner, repository] = process.env.GITHUB_REPOSITORY.split('/');
+    const homepage = cheerio.load(read('index.html').toString('utf8'));
+    const href = homepage('a[href^="paperback://addRepo?"]').first().attr('href');
+    assert.ok(href, 'The generated homepage must provide a Paperback install link');
+    assert.equal(new URL(href).searchParams.get('url'), `https://${owner}.github.io/${repository}`);
 });
 
 const atsuManga = {
@@ -86,9 +102,11 @@ const atsuChapters = [
 
 test('Atsumaru preserves filtered pagination and keeps title search working during filter outages', async () => {
     let filtersDown = true;
+    let filterRequests = 0;
     const queries = [];
     const { source, reopen, advance } = loadSource('Atsumaru', (url) => {
         if (url.pathname === '/api/explore/availableFilters') {
+            filterRequests++;
             return filtersDown ? { status: 503, data: '', headers: {} } : json({
                 genres: [{ id: '39', name: 'Action' }], types: [{ id: 'Manhwa', name: 'Manhwa' }],
                 statuses: [{ id: 'Ongoing', name: 'Ongoing' }],
@@ -105,6 +123,8 @@ test('Atsumaru preserves filtered pagination and keeps title search working duri
 
     filtersDown = false;
     const filters = await source.getSearchTags();
+    assert.equal(filterRequests, 2);
+    assert.equal(filters.length, 3);
     const tags = filters.flatMap((section) => section.tags);
     const first = await source.getSearchResults(search(tags));
     await source.getSearchResults(search(tags), first.metadata);
@@ -116,6 +136,7 @@ test('Atsumaru preserves filtered pagination and keeps title search working duri
     filtersDown = true;
     advance(2 * 60 * 60 * 1000);
     assert.deepEqual(plain(await reopen().getSearchTags()), plain(filters));
+    assert.equal(filterRequests, 3, 'An expired filter cache must try to refresh before falling back');
 });
 
 test('Atsumaru prefers matching translations without moving other seasons or changing IDs', async () => {
@@ -142,17 +163,23 @@ test('Atsumaru prefers matching translations without moving other seasons or cha
     assert.deepEqual(chapter.pages, ['https://cdn.atsu.moe/one.webp', 'https://cdn.atsu.moe/two.webp']);
 });
 
-test('Kagane converts chapter IDs and distinguishes missing chapters, outages, and verification', async () => {
+test('Kagane refreshes a stale reader session once and distinguishes missing chapters from outages', async () => {
+    let tokenRequests = 0;
+    let chapterRequests = 0;
     const { source } = loadSource('Kagane', (url, request) => {
+        assert.equal(request.headers.referer, 'https://kagane.moe/');
         switch (url.pathname) {
             case '/api/v2/series/test-title':
                 return json({ title: 'Test title', age_rating: 'Safe', translated_language: 'en' });
             case '/api/v2/series/test-title/books/index':
                 return json({ count: 1, groups: [], fields: ['book_id', 'sort_no', 'chapter_no'], books: [['book-one', 1, '1']] });
             case '/api/integrity':
-                return json({ token: 'fixture-only', exp: Date.now() / 1000 + 300 });
+                tokenRequests++;
+                return json({ token: `fixture-${tokenRequests}`, exp: Date.now() / 1000 + 300 });
             case '/api/v2/books/book-one':
-                assert.equal(request.headers['x-integrity-token'], 'fixture-only');
+                chapterRequests++;
+                assert.equal(request.headers['x-integrity-token'], `fixture-${chapterRequests}`);
+                if (chapterRequests === 1) return { status: 401, headers: {}, data: '{}' };
                 return json({ access_token: 'fixture-page', cache_url: 'https://pages.kstatic.to', manifest: { pages: [{ page_no: 1, page_id: 'one', ext: 'webp' }] } });
             case '/api/v2/books/missing':
                 return { status: 404, headers: {}, data: '{}' };
@@ -168,26 +195,41 @@ test('Kagane converts chapter IDs and distinguishes missing chapters, outages, a
     assert.deepEqual(chapter.pages, ['https://pages.kstatic.to/api/v2/books/page/original/book-one/one.webp?token=fixture-page']);
     await assert.rejects(source.getChapterDetails('test-title', 'missing'), /no longer lists this chapter/);
     await assert.rejects(source.getChapterDetails('test-title', 'outage'), /temporarily unavailable/);
+    assert.equal(chapterRequests, 2);
+    assert.equal(tokenRequests, 2);
+});
 
-    const { source: challenged } = loadSource('Atsumaru', () => ({ status: 403, headers: { 'cf-mitigated': 'challenge' }, data: 'Just a moment' }));
-    await assert.rejects(challenged.getMangaDetails('test-title'), /complete verification/);
-    assert.equal((await challenged.getCloudflareBypassRequestAsync()).url, 'https://atsu.moe/manga/test-title');
+test('Kagane opens the selected host for verification and stops the challenged request', async () => {
+    const mirror = 'https://kagane.org/';
+    const requests = [];
+    const { source } = loadSource('Kagane', (url, request) => {
+        requests.push(url.href);
+        assert.equal(request.headers.referer, mirror);
+        return { status: 403, headers: { 'cf-mitigated': 'challenge' }, data: 'Just a moment' };
+    }, [['kagane_mirror', 'kagane.org']]);
+
+    await assert.rejects(source.getChapterDetails('test-title', 'book-one'), /complete verification/);
+    assert.deepEqual(requests, [`${mirror}api/integrity`]);
+    assert.equal((await source.getCloudflareBypassRequestAsync()).url, mirror);
 });
 
 test('Comix preview searches its public catalog and exposes the website link', async () => {
     const title = { hid: 'sample', title: 'Test title', type: 'manhwa', status: 'releasing' };
+    const finished = { ...title, hid: 'finished', status: 'finished' };
+    const mangaTitle = { ...title, hid: 'manga', type: 'manga' };
     const home = {
-        '["manga","top",{"type":"trending"}]': [title],
-        '["manga","top",{"type":"follows"}]': [title],
+        '["manga","top",{"type":"trending"}]': [title, finished],
+        '["manga","top",{"type":"follows"}]': [title, mangaTitle],
     };
     const { source } = loadSource('ComixPreview', (url) => {
         const queries = url.pathname === '/' ? home : { '["manga","detail","sample"]': title };
         return html(`<script id="initial-data" type="application/json">${JSON.stringify({ queries })}</script>`);
     });
     const filters = (await source.getSearchTags()).flatMap(({ tags }) => tags);
-    const results = await source.getSearchResults(search(filters, 'Test title'));
-    assert.equal(results.results.length, 1);
-    assert.equal(results.results[0].mangaId, 'sample');
+    const selected = filters.filter(({ id }) => id === 'type:manhwa' || id === 'status:releasing');
+    assert.equal(selected.length, 2);
+    const results = await source.getSearchResults(search(selected, 'Test title'));
+    assert.deepEqual(Array.from(results.results, ({ mangaId }) => mangaId), ['sample']);
     const manga = await source.getMangaDetails('sample');
     assert.equal(manga.mangaInfo.additionalInfo['Comix website'], 'https://comix.to/title/sample');
     await assert.rejects(source.getChapters('sample'), /Open the Comix website/);
