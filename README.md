@@ -33,7 +33,11 @@ Once the workflow completes, open the Pages URL shown in the workflow and use **
 
 ## Rebuild from source
 
-Use Node.js 24 and run `npm ci`, `npm run typecheck`, then `npm run build`.
+Use Node.js 24 and run `npm ci`, then `npm run check`. This type-checks the sources, builds the Paperback 0.8 bundles, and runs compatibility tests with simulated responses. Use the [device checklist](docs/device-testing.md) for iOS verification.
+
+## Contribute
+
+Open a pull request against `main` and describe how you verified the affected sources. Keep the branch up to date and wait for the **Paperback 0.8 compatibility** check before merging. GitHub Pages runs the same checks before deploying from `main`. The automated checks cover the bundle format and reading workflows with sample data. Live website behavior and the iOS app still need separate checks.
 
 ## Credits
 
