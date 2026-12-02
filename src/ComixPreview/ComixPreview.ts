@@ -8,6 +8,7 @@ import {
 } from "../../common";
 
 const SITE = "https://comix.to";
+const HOME = `${SITE}/home`;
 const SECTIONS: DiscoverSection[] = [
     { id: "trending", title: "Trending", type: DiscoverSectionType.simpleCarousel },
     { id: "follows", title: "Most Followed", type: DiscoverSectionType.simpleCarousel },
@@ -17,7 +18,7 @@ export const ComixPreviewInfo = {
     ...sourceInfo({
         name: "Comix (catalog preview)",
         description: "Browse and search titles from Comix's public homepage. Open the website to read chapters.",
-        version: "0.2.0",
+        version: "0.2.1",
         icon: "icon.png",
         language: "English",
         websiteBaseURL: SITE,
@@ -55,26 +56,44 @@ function rating(title: Title): ContentRating {
     return title.contentRating === "suggestive" ? ContentRating.MATURE : ContentRating.EVERYONE;
 }
 
-async function readQueries(url: string): Promise<Record<string, unknown>> {
-    const document = await Application.fetchDocument({ url });
-    const raw = document("script#initial-data").text();
-    if (raw) {
-        try {
-            const data = JSON.parse(raw) as { queries?: Record<string, unknown> } | null;
-            if (data?.queries) return data.queries;
-        } catch {
-            throw new Error("Comix returned unreadable catalog data. Try again or open Comix in your browser.");
+async function readQueries(url: string): Promise<Record<string, unknown> | undefined> {
+    const document = await Application.fetchDocument({ url, headers: { accept: "text/html" } });
+    const raw = document("script#initial-data").html();
+    if (!raw) return undefined;
+
+    try {
+        const data = JSON.parse(raw) as { queries?: unknown } | null;
+        const queries = data?.queries;
+        if (queries && typeof queries === "object" && !Array.isArray(queries)) {
+            return queries as Record<string, unknown>;
         }
+    } catch {
+        // Some homepage responses omit or truncate the embedded data.
     }
-    throw new Error("Comix did not return its public catalog. Try again or open Comix in your browser.");
+    return undefined;
 }
 
-function homeTitles(queries: Record<string, unknown>, sectionId: string): Title[] {
-    const list = Object.entries(queries).find(([key]) =>
+function homeTitles(queries: Record<string, unknown> | undefined, sectionId: string): Title[] | undefined {
+    const list = Object.entries(queries ?? {}).find(([key]) =>
         key.startsWith('["manga","top",') && key.includes(`"type":"${sectionId}"`),
     )?.[1];
-    if (!Array.isArray(list)) throw new Error("Comix did not return this catalog section.");
-    return list.filter(isTitle);
+    return Array.isArray(list) ? list.filter(isTitle) : undefined;
+}
+
+async function readCatalog(sectionIds: string[]): Promise<Title[]> {
+    const queries = await readQueries(SITE);
+    const lists = sectionIds.map((id) => homeTitles(queries, id));
+    if (lists.some((list) => list === undefined)) {
+        const fallback = await readQueries(HOME);
+        for (const [index, id] of sectionIds.entries()) {
+            lists[index] ??= homeTitles(fallback, id);
+        }
+    }
+    const available = lists.filter((list): list is Title[] => list !== undefined);
+    if (available.length === 0) {
+        throw new Error("Comix's public lists are unavailable. Try again or open comix.to in Safari.");
+    }
+    return available.flat();
 }
 
 function toItem(title: Title): SearchResultItem {
@@ -91,8 +110,7 @@ function optionLabel(value: string): string {
 }
 
 async function catalog(): Promise<Title[]> {
-    const queries = await readQueries(SITE);
-    const titles = new Map(SECTIONS.flatMap(({ id }) => homeTitles(queries, id)).map((title) => [title.hid, title]));
+    const titles = new Map((await readCatalog(SECTIONS.map(({ id }) => id))).map((title) => [title.hid, title]));
     return [...titles.values()];
 }
 
@@ -111,7 +129,7 @@ export class ComixPreview extends PopmangoSource {
 
     override async getDiscoverSectionItems(section: DiscoverSection): Promise<PagedResults<DiscoverSectionItem>> {
         if (!SECTIONS.some(({ id }) => id === section.id)) return { items: [] };
-        return { items: homeTitles(await readQueries(SITE), section.id).map(toItem) };
+        return { items: (await readCatalog([section.id])).map(toItem) };
     }
 
     override async getFilterSections(): Promise<TagSection[]> {
@@ -141,7 +159,7 @@ export class ComixPreview extends PopmangoSource {
 
     override async getMangaInfo(mangaId: string): Promise<SourceManga> {
         const key = JSON.stringify(["manga", "detail", mangaId]);
-        const value = (await readQueries(this.getMangaShareUrl(mangaId)))[key];
+        const value = (await readQueries(this.getMangaShareUrl(mangaId)))?.[key];
         if (!isTitle(value)) throw new Error("Comix did not return title details.");
         return {
             mangaId,

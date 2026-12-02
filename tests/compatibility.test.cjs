@@ -11,7 +11,7 @@ const json = (value) => ({ status: 200, headers: {}, data: JSON.stringify(value)
 const html = (data) => ({ status: 200, headers: {}, data });
 const plain = (value) => structuredClone(value);
 
-function loadSource(id, route, initialState = []) {
+function loadSource(id, route, initialState = [], parser = cheerio) {
     const store = new Map(initialState);
     let now = Date.now();
     class TestDate extends Date {
@@ -41,8 +41,8 @@ function loadSource(id, route, initialState = []) {
     const context = { App: app, Date: TestDate };
     runInNewContext(read(`${id}/source.js`).toString('utf8'), context, { filename: `${id}/source.js` });
     return {
-        source: new context.Sources[id](cheerio),
-        reopen: () => new context.Sources[id](cheerio),
+        source: new context.Sources[id](parser),
+        reopen: () => new context.Sources[id](parser),
         advance: (ms) => { now += ms; },
     };
 }
@@ -218,8 +218,8 @@ test('Comix preview searches its public catalog and exposes the website link', a
     const finished = { ...title, hid: 'finished', status: 'finished' };
     const mangaTitle = { ...title, hid: 'manga', type: 'manga' };
     const home = {
-        '["manga","top",{"type":"trending"}]': [title, finished],
-        '["manga","top",{"type":"follows"}]': [title, mangaTitle],
+        '["manga","top",{"type":"trending","days":1,"limit":50,"content_rating":["safe","suggestive"]}]': [title, finished],
+        '["manga","top",{"type":"follows","days":1,"limit":50,"content_rating":["safe","suggestive"]}]': [title, mangaTitle],
     };
     const { source } = loadSource('ComixPreview', (url) => {
         const queries = url.pathname === '/' ? home : { '["manga","detail","sample"]': title };
@@ -233,4 +233,35 @@ test('Comix preview searches its public catalog and exposes the website link', a
     const manga = await source.getMangaDetails('sample');
     assert.equal(manga.mangaInfo.additionalInfo['Comix website'], 'https://comix.to/title/sample');
     await assert.rejects(source.getChapters('sample'), /Open the Comix website/);
+});
+
+test('Comix preview falls back to /home and reads scripts when the parser omits their text', async () => {
+    const parser = {
+        load(markup) {
+            const page = cheerio.load(markup);
+            return (selector) => {
+                const selection = page(selector);
+                if (selector === 'script#initial-data') selection.text = () => '';
+                return selection;
+            };
+        },
+    };
+    const requests = [];
+    const { source } = loadSource('ComixPreview', (url, request) => {
+        requests.push(url.pathname);
+        assert.equal(request.headers.accept, 'text/html');
+        if (url.pathname === '/') return html('<html><body>Comix</body></html>');
+        assert.equal(url.pathname, '/home');
+        const queries = {
+            '["manga","top",{"type":"trending","days":1}]': [{ hid: 'first', title: 'First & Second' }],
+        };
+        return html(`<script id="initial-data" type="application/json">${JSON.stringify({ queries })}</script>`);
+    }, [], parser);
+
+    const trending = await source.getViewMoreItems('trending');
+    assert.deepEqual(Array.from(trending.results, ({ mangaId }) => mangaId), ['first']);
+    const results = await source.getSearchResults(search([], 'First & Second'));
+    assert.deepEqual(Array.from(results.results, ({ mangaId }) => mangaId), ['first']);
+    await assert.rejects(source.getViewMoreItems('follows'), /public lists are unavailable/);
+    assert.deepEqual(requests, ['/', '/home']);
 });
