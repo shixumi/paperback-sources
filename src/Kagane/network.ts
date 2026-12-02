@@ -45,6 +45,21 @@ function mirrorOf(url: string): string | undefined {
     return MIRRORS.includes(host) ? host : undefined;
 }
 
+function isKaganeChallenge(response: Response, text: string): boolean {
+    const contentType = headerValue(response.headers, "content-type")?.toLowerCase() ?? "";
+    const html = contentType.includes("text/html") || /^\s*<(?:!doctype html|html)/i.test(text);
+    const mitigated = headerValue(response.headers, "cf-mitigated")?.toLowerCase() === "challenge";
+    return mitigated || (html && isCloudflareChallenge(response.status, response.headers, text));
+}
+
+async function verificationError(host: string): Promise<CloudflareError> {
+    return new CloudflareError(Application.createRequest({
+        url: `https://${host}/`,
+        method: "GET",
+        headers: { "user-agent": await Application.getDefaultUserAgent() },
+    }));
+}
+
 export class KaganeInterceptor extends PaperbackInterceptor {
     constructor(private readonly mirror: () => string) {
         super();
@@ -79,20 +94,9 @@ export class KaganeInterceptor extends PaperbackInterceptor {
         response: Response,
         body: ResponseBody,
     ): Promise<ResponseBody> {
-        // JSON 403/503 means a stale token or rate limit; only HTML can be a challenge
-        const contentType = headerValue(response.headers, "content-type")?.toLowerCase() ?? "";
-        const html = contentType.includes("text/html") || /^\s*<(?:!doctype html|html)/i.test(body.text);
-        const mitigated = headerValue(response.headers, "cf-mitigated")?.toLowerCase() === "challenge";
-
-        if (mitigated || (html && isCloudflareChallenge(response.status, response.headers, body.text))) {
-            // Clearance covers the whole domain, so solve on the front page
-            throw new CloudflareError(
-                Application.createRequest({
-                    url: `https://${mirrorOf(request.url) ?? this.mirror()}/`,
-                    method: "GET",
-                    headers: { "user-agent": await Application.getDefaultUserAgent() },
-                }),
-            );
+        // The API caller handles challenges after the request manager returns.
+        if (headerValue(request.headers, "accept") !== "application/json" && isKaganeChallenge(response, body.text)) {
+            throw await verificationError(mirrorOf(request.url) ?? this.mirror());
         }
 
         return body;
@@ -115,6 +119,10 @@ async function requestJson<T>(
         // An object body would be form-encoded
         body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
     });
+
+    if (isKaganeChallenge(response, result.text)) {
+        throw await verificationError(mirrorOf(url) ?? hostOf(url));
+    }
 
     if (response.status >= 400) {
         const failure = new HttpStatusError(response.status);

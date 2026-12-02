@@ -105,7 +105,7 @@ import { HIDDEN_THEMES, POPULAR_TAGS, tagVariants } from "./tags";
 export const KaganeInfo = sourceInfo({
     name: "Kagane",
     description: "Extension that pulls manga, manhwa, manhua and comics from kagane.moe.",
-    version: "5.0.8",
+    version: "5.0.9",
     icon: "icon.png",
     language: "Multi",
     websiteBaseURL: DOMAIN,

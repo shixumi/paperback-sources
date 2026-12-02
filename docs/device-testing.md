@@ -11,7 +11,7 @@ Use the [production install page](https://shixumi.github.io/paperback-sources/) 
 - **Install.** Add the repository and verify that Atsumaru, Kagane, and Comix appear separately. After a source update, confirm its saved titles and shortcuts still open.
 - **Atsumaru filters.** Combine format, genre, and publication status, go to the next page, then clear the filters and search again. Check that the next page keeps the chosen filters.
 - **Atsumaru translations.** Set a preferred group for a title with duplicate chapter uploads. Check the order and open a chapter with multiple images. Use *Tower of God* to check that chapters from different seasons or episodes that share a number keep their order.
-- **Kagane.** If Cloudflare prompts, complete verification through Paperback’s cloud icon and retry. Open a title, check its chapter list, test a preferred group, and open a chapter with multiple images.
+- **Kagane.** If Cloudflare prompts, check for repeated request logs while opening the source. Complete verification through Paperback’s cloud icon and retry. Open a title, check its chapter list, test a preferred group, and open a chapter with multiple images.
 - **Comix preview.** Browse Trending and Most Followed, filter by format or status, then use a title's website link or Share button to open it in a browser.
 
 For each failure, record the source, title or chapter, exact message, and whether it happens again after refreshing. Keep private account data and session details out of the notes.
