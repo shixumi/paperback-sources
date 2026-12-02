@@ -7,7 +7,9 @@
   "license": "GPL-3.0-or-later",
   "scripts": {
     "build": "paperback bundle",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/compatibility.test.cjs",
+    "check": "npm run typecheck && npm run build && npm test"
   },
   "dependencies": {
     "@paperback/toolchain": "0.8.7",
