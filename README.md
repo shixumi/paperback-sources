@@ -37,7 +37,7 @@ Use Node.js 24 and run `npm ci`, then `npm run check`. This type-checks the sour
 
 ## Contribute
 
-Open a pull request against `main` and describe how you verified the affected sources. Keep the branch up to date and wait for the **Paperback 0.8 compatibility** check before merging. GitHub Pages runs the same checks before deploying from `main`. The automated checks cover the bundle format and reading workflows with sample data. Live website behavior and the iOS app still need separate checks.
+Open a pull request against `main` and describe how you verified the affected sources. CI runs on pull requests and on pushes to branches other than `main`. Keep the branch up to date and wait for the **Paperback 0.8 compatibility** check before merging. GitHub Pages runs the same checks before deploying from `main`. The automated checks cover the bundle format and reading workflows with sample data. Live website behavior and the iOS app still need separate checks.
 
 ## Credits
 
