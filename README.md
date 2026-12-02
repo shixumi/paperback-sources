@@ -16,6 +16,8 @@ In Atsumaru or Kagane's source settings, enter a **Preferred group** using the n
 
 Open the [repository install page](https://shixumi.github.io/paperback-sources/) on your iPhone or iPad and tap **Add Repository to Paperback**. You can also paste the page URL into **Settings → Extensions → + → Source Repository**. Open the repository in Paperback and choose the sources to install.
 
+In Atsumaru's source settings, turn on **Content → Include adult titles** to include them in search and browsing. The switch is off by default and saves on your device. Paperback 0.8 can still apply its own content filter when opening a title.
+
 ## Install from your computer
 
 1. Open a terminal in the project folder. The downloadable ZIP includes `bundles/`. If you cloned the source from GitHub, build it first using the commands below.

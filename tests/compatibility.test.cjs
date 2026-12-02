@@ -146,6 +146,59 @@ test('Atsumaru preserves filtered pagination and keeps title search working duri
     assert.equal(filterRequests, 3, 'An expired filter cache must try to refresh before falling back');
 });
 
+test('Atsumaru includes adult titles only after opting in and preserves their detail rating', async () => {
+    const safe = { id: 'safe-fixture', title: 'Safe fixture', isAdult: false };
+    const adult = { id: 'adult-fixture', title: 'Adult fixture', isAdult: true, mbContentRating: 'Erotica' };
+    const queries = [];
+    const { source, reopen } = loadSource('Atsumaru', (url) => {
+        switch (url.pathname) {
+            case '/collections/manga/documents/search':
+                queries.push(url.searchParams);
+                return json({ found: 40, hits: [safe, adult].map((document) => ({ document })) });
+            case '/api/home2/recentlyUpdated':
+                queries.push(url.searchParams);
+                return json({ items: Array.from({ length: 20 }, (_, index) => index === 0 ? adult : safe) });
+            case '/manga/adult-fixture':
+                return html(`window.mangaPage = ${JSON.stringify({ mangaPage: adult })};`);
+            default:
+                throw new Error(`Unexpected Atsumaru URL ${url}`);
+        }
+    });
+    async function setting(instance) {
+        const [menu] = await (await instance.getSourceMenu()).rows();
+        const sections = await menu.form.sections();
+        const [toggle] = await sections.find(({ id }) => id === 'content').rows();
+        return toggle.value;
+    }
+
+    const toggle = await setting(source);
+    assert.equal(await toggle.get(), false);
+    const query = search([{ id: 'status:Ongoing', label: 'Ongoing' }], 'fixture');
+    const safeSearch = await source.getSearchResults(query);
+    const safeBrowse = await source.getViewMoreItems('recentlyUpdated');
+    assert.deepEqual(Array.from(safeSearch.results, ({ mangaId }) => mangaId), ['safe-fixture']);
+    assert.equal(safeBrowse.results.some(({ mangaId }) => mangaId === 'adult-fixture'), false);
+    assert.match(queries[0].get('filter_by'), /isAdult:=false/);
+    assert.equal(queries[1].get('contentRatings'), 'Safe,Suggestive');
+
+    await toggle.set(true);
+    const reopened = reopen();
+    assert.equal(await (await setting(reopened)).get(), true);
+    const mixedSearch = await reopened.getSearchResults(query, safeSearch.metadata);
+    const mixedBrowse = await reopened.getViewMoreItems('recentlyUpdated', safeBrowse.metadata);
+    assert.deepEqual(Array.from(mixedSearch.results, ({ mangaId }) => mangaId), ['safe-fixture', 'adult-fixture']);
+    assert.equal(mixedBrowse.results[0].mangaId, 'adult-fixture');
+    assert.equal(queries[2].get('filter_by'), 'medium:=Comic && status:=[`Ongoing`]');
+    assert.equal(queries[2].get('page'), '2');
+    assert.equal(queries[3].get('contentRatings'), 'Safe,Suggestive,Erotica,Pornographic');
+    assert.equal(queries[3].get('offset'), '20');
+    assert.equal((await reopened.getMangaDetails('adult-fixture')).mangaInfo.hentai, true);
+
+    await (await setting(reopened)).set(false);
+    const resetSearch = await reopened.getSearchResults(query);
+    assert.deepEqual(Array.from(resetSearch.results, ({ mangaId }) => mangaId), ['safe-fixture']);
+});
+
 test('Atsumaru prefers matching translations without moving other seasons or changing IDs', async () => {
     const { source } = loadSource('Atsumaru', (url) => {
         switch (url.pathname) {
