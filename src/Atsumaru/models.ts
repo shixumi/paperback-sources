@@ -8,6 +8,7 @@ interface AtsuMangaItem {
     image: string;
     smallImage?: string;
     mediumImage?: string;
+    isAdult?: boolean;
 }
 
 export interface AtsuInfiniteResponse {
