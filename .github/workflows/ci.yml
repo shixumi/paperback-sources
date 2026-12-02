@@ -3,12 +3,14 @@ name: Pull request CI
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: ['ci/**']
 
 permissions:
   contents: read
 
 concurrency:
-  group: paperback-pr-${{ github.event.pull_request.number }}
+  group: paperback-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
