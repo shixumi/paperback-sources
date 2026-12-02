@@ -3,7 +3,7 @@
 import type { CheerioAPI } from "cheerio";
 import {
     Application, Capability, ContentRating, DiscoverSectionType, PaperbackInterceptor,
-    PopmangoSource, URL, inputRow, sourceInfo, type Chapter, type ChapterDetails, type DiscoverSection,
+    PopmangoSource, URL, inputRow, sourceInfo, switchRow, type Chapter, type ChapterDetails, type DiscoverSection,
     type DiscoverSectionItem, type InterceptedRequest, type PagedResults, type SearchQuery,
     type SearchResultItem, type SourceManga, type TagSection, type MenuSection,
 } from "../../common";
@@ -17,6 +17,7 @@ import type {
 const SITE = "https://atsu.moe";
 const CDN = "https://cdn.atsu.moe";
 const PAGE_SIZE = 20;
+const INCLUDE_ADULT_TITLES_KEY = "atsumaru_include_adult_titles";
 const FILTER_CACHE_KEY = "atsumaru_search_filters";
 const FILTER_CACHE_AGE_MS = 60 * 60 * 1000;
 const SECTIONS = [
@@ -33,7 +34,7 @@ export const AtsumaruInfo = {
     ...sourceInfo({
         name: "Atsumaru",
         description: "Search and read comics from atsu.moe.",
-        version: "0.2.2",
+        version: "0.2.3",
         icon: "icon.png",
         language: "English",
         websiteBaseURL: SITE,
@@ -83,8 +84,9 @@ async function json<T>(url: string): Promise<T> {
     }
 }
 
-function searchFilter(query: SearchQuery): string {
-    const clauses = ["medium:=Comic", "isAdult:=false"];
+function searchFilter(query: SearchQuery, includeAdultTitles: boolean): string {
+    const clauses = ["medium:=Comic"];
+    if (!includeAdultTitles) clauses.push("isAdult:=false");
     for (const { id } of SEARCH_FILTERS) {
         const prefix = `${id}:`;
         const values = query.includedTags.filter((tag) => tag.id.startsWith(prefix)).map((tag) => tag.id.slice(prefix.length));
@@ -119,7 +121,7 @@ export class Atsumaru extends PopmangoSource {
         super(cheerio, {
             domain: SITE,
             interceptor: new AtsuInterceptor(),
-            settingsKeys: [PREFERRED_GROUP_KEY, FILTER_CACHE_KEY],
+            settingsKeys: [PREFERRED_GROUP_KEY, FILTER_CACHE_KEY, INCLUDE_ADULT_TITLES_KEY],
         });
     }
 
@@ -129,6 +131,15 @@ export class Atsumaru extends PopmangoSource {
 
     override getSettingsSections(): MenuSection[] {
         return [{
+            id: "content",
+            header: "Content",
+            footer: "Include adult titles in Atsumaru search and browsing. Paperback may still filter adult titles.",
+            rows: [switchRow(INCLUDE_ADULT_TITLES_KEY, {
+                label: "Include adult titles",
+                get: () => this.includeAdultTitles,
+                set: (value) => this.settings.set(INCLUDE_ADULT_TITLES_KEY, value),
+            })],
+        }, {
             id: "reading",
             header: "Chapter translations",
             footer: "Enter the group name as it appears in the chapter list. Leave blank to use the regular order.",
@@ -138,6 +149,10 @@ export class Atsumaru extends PopmangoSource {
                 set: (value) => this.settings.set(PREFERRED_GROUP_KEY, value),
             })],
         }];
+    }
+
+    private get includeAdultTitles(): boolean {
+        return this.settings.boolean(INCLUDE_ADULT_TITLES_KEY, false);
     }
 
     override async getFilterSections(): Promise<TagSection[]> {
@@ -169,12 +184,14 @@ export class Atsumaru extends PopmangoSource {
     override async getDiscoverSectionItems(section: DiscoverSection, metadata: unknown): Promise<PagedResults<DiscoverSectionItem>> {
         if (!SECTIONS.some(({ id }) => id === section.id)) return { items: [] };
         const page = pageNumber(metadata);
+        const includeAdultTitles = this.includeAdultTitles;
+        const ratings = includeAdultTitles ? "Safe,Suggestive,Erotica,Pornographic" : "Safe,Suggestive";
         const url = URL(SITE).addPathComponent("api/home2").addPathComponent(section.id)
             .setQueryItem("offset", (page - 1) * PAGE_SIZE).setQueryItem("limit", PAGE_SIZE)
-            .setQueryItem("mediums", "Comic").setQueryItem("contentRatings", "Safe,Suggestive").build();
+            .setQueryItem("mediums", "Comic").setQueryItem("contentRatings", ratings).build();
         const result = await json<AtsuInfiniteResponse>(url);
         return {
-            items: result.items.map((item) => ({
+            items: result.items.filter((item) => includeAdultTitles || !item.isAdult).map((item) => ({
                 mangaId: item.id,
                 title: item.title,
                 imageUrl: cover(item.mediumImage ?? item.smallImage ?? item.image),
@@ -186,10 +203,11 @@ export class Atsumaru extends PopmangoSource {
 
     override async getSearchResultItems(query: SearchQuery, metadata: unknown): Promise<PagedResults<SearchResultItem>> {
         const page = pageNumber(metadata);
+        const includeAdultTitles = this.includeAdultTitles;
         const url = URL(SITE).addPathComponent("collections/manga/documents/search")
             .setQueryItem("q", query.title?.trim() || "*")
             .setQueryItem("query_by", "title,englishTitle,otherNames,authors")
-            .setQueryItem("filter_by", searchFilter(query))
+            .setQueryItem("filter_by", searchFilter(query, includeAdultTitles))
             .setQueryItem("page", page).setQueryItem("per_page", PAGE_SIZE).build();
         const result = await json<AtsuSearchResponse>(url);
         const hits = result.hits ?? [];
@@ -200,7 +218,7 @@ export class Atsumaru extends PopmangoSource {
                 imageUrl: cover(document.posterMedium ?? document.posterSmall ?? document.poster),
                 subtitle: document.type === "Manwha" ? "Manhwa" : document.type,
                 contentRating: contentRating(document.isAdult, document.mbContentRating),
-            })),
+            })).filter((item) => includeAdultTitles || item.contentRating !== ContentRating.ADULT),
             metadata: hits.length > 0 && page * PAGE_SIZE < result.found ? { page: page + 1 } : undefined,
         };
     }
