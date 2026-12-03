@@ -105,7 +105,7 @@ import { HIDDEN_THEMES, POPULAR_TAGS, tagVariants } from "./tags";
 export const KaganeInfo = sourceInfo({
     name: "Kagane",
     description: "Extension that pulls manga, manhwa, manhua and comics from kagane.moe.",
-    version: "5.0.9",
+    version: "5.0.10",
     icon: "icon.png",
     language: "Multi",
     websiteBaseURL: DOMAIN,
@@ -298,7 +298,7 @@ export class Kagane extends PopmangoSource {
         const page = (metadata as PageMetadata | undefined)?.page ?? 1;
         const response = await searchSeries(this.site, buildSearchBody(await this.searchOptions({ sort: spec.sort })), {
             page,
-            size: page === 1 ? HOME_ROW_SIZE : PAGE_SIZE,
+            size: HOME_ROW_SIZE,
             sort: spec.sort,
             exactMatch: false,
         });
