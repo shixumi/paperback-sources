@@ -264,6 +264,30 @@ test('Atsumaru can list one upload per episode while opening hidden uploads by I
     assert.deepEqual(await ids(source), uploads.map(({ id }) => id));
 });
 
+test('Kagane Discover continues immediately after the first page', async () => {
+    const { source } = loadSource('Kagane', (url) => {
+        assert.match(url.pathname, /\/search\/series$/);
+        const page = Number(url.searchParams.get('page'));
+        const size = Number(url.searchParams.get('size'));
+        const start = page * size;
+        const end = Math.min(start + size, 25);
+        return json({
+            content: Array.from({ length: Math.max(0, end - start) }, (_, index) => {
+                const number = start + index + 1;
+                return { series_id: `series-${number}`, title: `Series ${number}` };
+            }),
+            last: end === 25,
+        });
+    });
+
+    const first = await source.getViewMoreItems('popular');
+    assert.equal(first.results.length, 20);
+    const second = await source.getViewMoreItems('popular', first.metadata);
+    assert.deepEqual(plain(second.results.map(({ mangaId }) => mangaId)),
+        ['series-21', 'series-22', 'series-23', 'series-24', 'series-25']);
+    assert.equal(second.metadata, undefined);
+});
+
 test('Kagane refreshes a stale reader session once and distinguishes missing chapters from outages', async () => {
     let tokenRequests = 0;
     let chapterRequests = 0;
