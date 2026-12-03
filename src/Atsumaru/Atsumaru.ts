@@ -7,7 +7,7 @@ import {
     type DiscoverSectionItem, type InterceptedRequest, type PagedResults, type SearchQuery,
     type SearchResultItem, type SourceManga, type TagSection, type MenuSection,
 } from "../../common";
-import { PREFERRED_GROUP_KEY, preferTranslation } from "../../common/ChapterPreference";
+import { PREFERRED_GROUP_KEY, normalizedGroupName, preferTranslation } from "../../common/ChapterPreference";
 import { HttpStatusError } from "../../common/Runtime";
 import type {
     AtsuChaptersResponse, AtsuFiltersResponse, AtsuInfiniteResponse, AtsuMangaDetails, AtsuMangaPageResponse,
@@ -19,6 +19,7 @@ const CDN = "https://cdn.atsu.moe";
 const PAGE_SIZE = 20;
 const INCLUDE_ADULT_TITLES_KEY = "atsumaru_include_adult_titles";
 const FILTER_CACHE_KEY = "atsumaru_search_filters";
+const ONE_VERSION_KEY = "one_version_per_chapter";
 const FILTER_CACHE_AGE_MS = 60 * 60 * 1000;
 const SECTIONS = [
     { id: "popular", title: "Popular", type: DiscoverSectionType.simpleCarousel },
@@ -34,7 +35,7 @@ export const AtsumaruInfo = {
     ...sourceInfo({
         name: "Atsumaru",
         description: "Search and read comics from atsu.moe.",
-        version: "0.2.3",
+        version: "0.2.4",
         icon: "icon.png",
         language: "English",
         websiteBaseURL: SITE,
@@ -116,12 +117,33 @@ function episodeKey(chapter: Chapter): string | undefined {
     return `${kind}:${seasons[0]?.[1] ?? ""}`;
 }
 
+function oneVersionPerEpisode(chapters: Chapter[], preferredGroup: string): Chapter[] {
+    const name = normalizedGroupName(preferredGroup);
+    const preferred = (chapter: Chapter) => name !== "" && normalizedGroupName(chapter.group ?? "") === name;
+    const selected = new Map<string, Chapter>();
+    const hidden = new Set<Chapter>();
+    for (const chapter of chapters) {
+        const episode = episodeKey(chapter);
+        if (episode === undefined || chapter.chapNum <= 0) continue;
+        const key = JSON.stringify([chapter.chapNum, chapter.volume, chapter.langCode, episode]);
+        const previous = selected.get(key);
+        // Of equally preferred uploads, keep the one Paperback normally lists first.
+        if (previous && preferred(previous) && !preferred(chapter)) {
+            hidden.add(chapter);
+        } else {
+            if (previous) hidden.add(previous);
+            selected.set(key, chapter);
+        }
+    }
+    return chapters.filter((chapter) => !hidden.has(chapter));
+}
+
 export class Atsumaru extends PopmangoSource {
     constructor(cheerio: CheerioAPI) {
         super(cheerio, {
             domain: SITE,
             interceptor: new AtsuInterceptor(),
-            settingsKeys: [PREFERRED_GROUP_KEY, FILTER_CACHE_KEY, INCLUDE_ADULT_TITLES_KEY],
+            settingsKeys: [PREFERRED_GROUP_KEY, ONE_VERSION_KEY, FILTER_CACHE_KEY, INCLUDE_ADULT_TITLES_KEY],
         });
     }
 
@@ -142,12 +164,19 @@ export class Atsumaru extends PopmangoSource {
         }, {
             id: "reading",
             header: "Chapter translations",
-            footer: "Enter the group name as it appears in the chapter list. Leave blank to use the regular order.",
-            rows: [inputRow(PREFERRED_GROUP_KEY, {
-                label: "Preferred group",
-                get: () => this.settings.string(PREFERRED_GROUP_KEY, ""),
-                set: (value) => this.settings.set(PREFERRED_GROUP_KEY, value),
-            })],
+            footer: "Use the group name from the chapter list. With one version per chapter on, Atsumaru keeps another upload when your preferred group is unavailable. Refresh the chapter list after changing this setting.",
+            rows: [
+                inputRow(PREFERRED_GROUP_KEY, {
+                    label: "Preferred group",
+                    get: () => this.settings.string(PREFERRED_GROUP_KEY, ""),
+                    set: (value) => this.settings.set(PREFERRED_GROUP_KEY, value),
+                }),
+                switchRow(ONE_VERSION_KEY, {
+                    label: "One version per chapter",
+                    get: () => this.settings.boolean(ONE_VERSION_KEY, false),
+                    set: (value) => this.settings.set(ONE_VERSION_KEY, value),
+                }),
+            ],
         }];
     }
 
@@ -257,12 +286,21 @@ export class Atsumaru extends PopmangoSource {
             group: groups.get(chapter.scanlationMangaId ?? ""),
             sortingIndex: index + 1,
         }));
+        const preferredGroup = this.settings.string(PREFERRED_GROUP_KEY, "");
+        if (this.settings.boolean(ONE_VERSION_KEY, false)) {
+            return oneVersionPerEpisode(chapters, preferredGroup);
+        }
         return preferTranslation(
             chapters,
-            this.settings.string(PREFERRED_GROUP_KEY, ""),
+            preferredGroup,
             (chapter) => chapter.group ? [chapter.group] : [],
             episodeKey,
         );
+    }
+
+    protected override chapterFromIds(mangaId: string, chapterId: string): Chapter {
+        // Existing reading history can still open uploads omitted from the list.
+        return { chapterId, chapNum: 0, sourceManga: { mangaId } as SourceManga };
     }
 
     override async getPages(chapter: Chapter): Promise<ChapterDetails> {

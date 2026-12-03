@@ -5,7 +5,7 @@ import type { Chapter } from "./Types";
 
 export const PREFERRED_GROUP_KEY = "preferred_translation_group";
 
-function normalizedName(name: string): string {
+export function normalizedGroupName(name: string): string {
     return plainQuotes(name.normalize("NFKC")).trim().replace(/\s+/g, " ").toLowerCase();
 }
 
@@ -15,10 +15,10 @@ export function preferTranslation(
     groupsFor: (chapter: Chapter) => readonly string[],
     episodeKey?: (chapter: Chapter) => string | undefined,
 ): Chapter[] {
-    const name = normalizedName(preferredGroup);
+    const name = normalizedGroupName(preferredGroup);
     if (!name) return chapters;
 
-    const preferred = (chapter: Chapter): boolean => groupsFor(chapter).some((group) => normalizedName(group) === name);
+    const preferred = (chapter: Chapter): boolean => groupsFor(chapter).some((group) => normalizedGroupName(group) === name);
     const result = [...chapters];
     // 0.8 lists the higher sortingIndex first for duplicate chapters. Reuse the positions
     // of adjacent duplicates so volume restarts and unnumbered extras keep their reading order.

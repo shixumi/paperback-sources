@@ -223,6 +223,47 @@ test('Atsumaru prefers matching translations without moving other seasons or cha
     assert.deepEqual(chapter.pages, ['https://cdn.atsu.moe/one.webp', 'https://cdn.atsu.moe/two.webp']);
 });
 
+test('Atsumaru can list one upload per episode while opening hidden uploads by ID', async () => {
+    const extra = [
+        { id: 'fallback-one', number: 3.5, title: 'Chapter 3.5', scanlationMangaId: 'alternate' },
+        { id: 'fallback-two', number: 3.5, title: 'Ch. 3.5', scanlationMangaId: 'another' },
+        { id: 'separate-part', number: 3.5, title: 'Chapter 3.5 Part 2', scanlationMangaId: 'another' },
+    ].map((chapter) => ({ ...chapter, createdAt: 1700000000000 }));
+    const uploads = [atsuChapters[0], atsuChapters[2], atsuChapters[1], atsuChapters[3], ...extra];
+    const { source, reopen } = loadSource('Atsumaru', (url) => {
+        switch (url.pathname) {
+            case '/manga/test-title':
+                return html(`window.mangaPage = ${JSON.stringify({ mangaPage: atsuManga })};`);
+            case '/api/manga/allChapters':
+                return json({ chapters: uploads });
+            case '/api/read/chapter':
+                assert.equal(url.searchParams.get('chapterId'), 'other-upload');
+                return json({ readChapter: { pages: [{ image: '/one.webp', number: 1 }] } });
+            default:
+                throw new Error(`Unexpected Atsumaru URL ${url}`);
+        }
+    });
+
+    const ids = async (extension) => plain(await extension.getChapters('test-title')).map(({ id }) => id);
+    const [settings] = await (await source.getSourceMenu()).rows();
+    const sections = await settings.form.sections();
+    const [, oneVersion] = await sections.find(({ id }) => id === 'reading').rows();
+    assert.equal(await oneVersion.value.get(), false);
+    assert.deepEqual(await ids(source), uploads.map(({ id }) => id));
+
+    await setPreferredGroup(source, ' READER’S GUILD ');
+    await oneVersion.value.set(true);
+    const expected = ['first-upload', 'other-season', 'different-episode', 'fallback-two', 'separate-part'];
+    assert.deepEqual(await ids(source), expected);
+    const restarted = reopen();
+    assert.deepEqual(await ids(restarted), expected);
+    const chapter = plain(await reopen().getChapterDetails('test-title', 'other-upload'));
+    assert.deepEqual(chapter.pages, ['https://cdn.atsu.moe/one.webp']);
+
+    await oneVersion.value.set(false);
+    assert.deepEqual(await ids(source), uploads.map(({ id }) => id));
+});
+
 test('Kagane refreshes a stale reader session once and distinguishes missing chapters from outages', async () => {
     let tokenRequests = 0;
     let chapterRequests = 0;
