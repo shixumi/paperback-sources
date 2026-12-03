@@ -86,6 +86,23 @@ test('the manifest ships the expected Paperback 0.8 sources and capabilities', (
     }
 });
 
+test('the install page shows the versions and icons from its bundle manifest', () => {
+    const { sources } = JSON.parse(read('versioning.json'));
+    const homepage = cheerio.load(read('index.html').toString('utf8'));
+    assert.equal(homepage('[data-source]').length, sources.length);
+    for (const { id, name, version, icon } of sources) {
+        const row = homepage(`[data-source="${id}"]`);
+        assert.equal(row.find('h3').text(), name);
+        assert.equal(row.find('.version').text(), version);
+        const iconPath = row.find('img').attr('src');
+        assert.equal(iconPath, `./${id}/includes/${icon}`);
+        assert.ok(read(iconPath).length > 0);
+        const badge = JSON.parse(read(`${id}/published.json`));
+        assert.equal(badge.schemaVersion, 1);
+        assert.equal(badge.message, version);
+    }
+});
+
 test('the generated Pages link installs the repository under its GitHub project URL', {
     skip: !process.env.GITHUB_REPOSITORY,
 }, () => {

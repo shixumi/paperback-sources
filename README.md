@@ -1,14 +1,20 @@
-# Paperback sources for the App Store version
+# Paperback sources
 
-This is a Paperback **0.8** repository, built with the official 0.8.7 extension SDK for the 0.8.11 App Store app.
+Three extensions for the **Paperback 0.8 App Store app**, built with the official 0.8.7 extension SDK.
 
-| Source | Features | Verification |
+[**Install on iPhone or iPad**](https://shixumi.github.io/paperback-sources/) · [Published version manifest](https://shixumi.github.io/paperback-sources/versioning.json)
+
+## Published sources
+
+| Source | Published version | What you can do |
 | --- | --- | --- |
-| Atsumaru | Search by format, genre, or publication status. Browse and read comics. | Checked two live pages with combined filters, plus title details and a sample chapter's page URLs. |
-| Kagane | Browse, search, title details, chapters, and source settings | Based on Popmango's 0.8 implementation. Kagane returned a Cloudflare challenge during direct checks. |
-| Comix (catalog preview) | Filter the public Trending and Most Followed lists by format or status. Find the website link on the title page or in its Share menu. | Checked the catalog and a title page. Chapters open on the Comix website. |
+| Atsumaru | ![Published Atsumaru version](https://img.shields.io/endpoint?url=https%3A%2F%2Fshixumi.github.io%2Fpaperback-sources%2FAtsumaru%2Fpublished.json) | Browse and read with format, genre, and publication status filters. Choose a preferred translation group or show one upload per chapter. |
+| Kagane | ![Published Kagane version](https://img.shields.io/endpoint?url=https%3A%2F%2Fshixumi.github.io%2Fpaperback-sources%2FKagane%2Fpublished.json) | Browse and read with language, content, and upload preferences. |
+| Comix (catalog preview) | ![Published Comix Preview version](https://img.shields.io/endpoint?url=https%3A%2F%2Fshixumi.github.io%2Fpaperback-sources%2FComixPreview%2Fpublished.json) | Browse Trending and Most Followed. Open a title on Comix to read. |
 
-Installation and image rendering in the iOS app remain unverified.
+The badges use version data published with each Pages build and may take a few minutes to reflect a release.
+
+See the [device checklist](docs/device-testing.md) for iOS verification.
 
 In Atsumaru or Kagane's source settings, enter a **Preferred group** using the name shown in the chapter list. When adjacent uploads can be matched to the same chapter and the source supplies matching group credits, the preferred upload sorts first. Other uploads remain available. Leave the setting blank to restore the regular order. Atsumaru keeps the last available filter options when its filter service is unavailable. If Paperback requests Cloudflare verification, open the source and use its cloud icon before retrying.
 

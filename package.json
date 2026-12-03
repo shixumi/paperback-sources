@@ -6,7 +6,7 @@
   "description": "Three manga sources for the Paperback 0.8 App Store release",
   "license": "GPL-3.0-or-later",
   "scripts": {
-    "build": "paperback bundle",
+    "build": "paperback bundle && node site/render.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/compatibility.test.cjs",
     "check": "npm run typecheck && npm run build && npm test"
