@@ -16,7 +16,9 @@ The badges use version data published with each Pages build and may take a few m
 
 See the [device checklist](docs/device-testing.md) for iOS verification.
 
-In Atsumaru or Kagane's source settings, enter a **Preferred group** using the name shown in the chapter list. When adjacent uploads can be matched to the same chapter and the source supplies matching group credits, the preferred upload sorts first. Other uploads remain available. Leave the setting blank to restore the regular order. Atsumaru keeps the last available filter options when its filter service is unavailable. If Paperback requests Cloudflare verification, open the source and use its cloud icon before retrying.
+In Atsumaru's source settings under **Chapter translations**, enter a **Preferred group** using the name shown in the chapter list, then turn on **Only show preferred group**. For each numbered chapter the preferred group missed, Atsumaru uses the available group with the most chapters for that title. If you leave the group blank, Atsumaru uses that fallback for every chapter. Refresh the title's chapter list after changing the settings.
+
+In Kagane's source settings, enter a **Preferred group** to sort matching translations first. Atsumaru keeps the last available filter options when its filter service is unavailable. If Paperback requests Cloudflare verification, open the source and use its cloud icon before retrying.
 
 ## Install in Paperback
 
