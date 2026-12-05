@@ -7,7 +7,7 @@ import {
     type DiscoverSectionItem, type InterceptedRequest, type PagedResults, type SearchQuery,
     type SearchResultItem, type SourceManga, type TagSection, type MenuSection,
 } from "../../common";
-import { PREFERRED_GROUP_KEY, normalizedGroupName, preferTranslation } from "../../common/ChapterPreference";
+import { PREFERRED_GROUP_KEY, normalizedGroupName } from "../../common/ChapterPreference";
 import { HttpStatusError } from "../../common/Runtime";
 import type {
     AtsuChaptersResponse, AtsuFiltersResponse, AtsuInfiniteResponse, AtsuMangaDetails, AtsuMangaPageResponse,
@@ -20,7 +20,6 @@ const PAGE_SIZE = 20;
 const INCLUDE_ADULT_TITLES_KEY = "atsumaru_include_adult_titles";
 const FILTER_CACHE_KEY = "atsumaru_search_filters";
 const ONE_VERSION_KEY = "one_version_per_chapter";
-const CHAPTER_LABEL = /^(?:chapter|ch|episode|ep)\.?\s*#?\s*(\d+(?:\.\d+)?)(?!\w|\.\d)/i;
 const FILTER_CACHE_AGE_MS = 60 * 60 * 1000;
 const SECTIONS = [
     { id: "popular", title: "Popular", type: DiscoverSectionType.simpleCarousel },
@@ -36,7 +35,7 @@ export const AtsumaruInfo = {
     ...sourceInfo({
         name: "Atsumaru",
         description: "Search and read comics from atsu.moe.",
-        version: "0.2.5",
+        version: "0.2.6",
         icon: "icon.png",
         language: "English",
         websiteBaseURL: SITE,
@@ -104,70 +103,37 @@ function searchFilter(query: SearchQuery, includeAdultTitles: boolean): string {
     return clauses.join(" && ");
 }
 
-function arcSubtitles(chapters: AtsuChaptersResponse["chapters"]): Set<string> {
-    const parts = chapters.flatMap((chapter) => {
-        const title = chapter.title?.trim() ?? "";
-        const label = CHAPTER_LABEL.exec(title);
-        if (!chapter.scanlationMangaId || !label || Number(label[1]) !== chapter.number) return [];
-        const subtitle = /^\s+(.+?)\s+\(part\s+(\d+)\)$/i.exec(title.slice(label[0].length));
-        if (!subtitle?.[1]?.trim()) return [];
-        const arc = normalizedGroupName(subtitle[1]);
-        const key = (number: number) => JSON.stringify([chapter.scanlationMangaId, arc, number]);
-        return [{ chapter, key, part: Number(subtitle[2]) }];
-    });
-    const byNumber = new Map<string, Set<number>>();
-    for (const { chapter, key, part } of parts) {
-        const number = key(chapter.number);
-        const entries = byNumber.get(number) ?? new Set<number>();
-        entries.add(part);
-        byNumber.set(number, entries);
-    }
-    const matchesPart = (number: string, part: number) => {
-        const entries = byNumber.get(number);
-        return entries?.size === 1 && entries.has(part);
-    };
-    // A story arc's part counter advances with the chapter number in the same group's releases.
-    return new Set(parts.filter(({ chapter, key, part }) => matchesPart(key(chapter.number), part)
-        && ((part > 1 && matchesPart(key(chapter.number - 1), part - 1))
-            || matchesPart(key(chapter.number + 1), part + 1)))
-        .map(({ chapter }) => chapter.id));
-}
-
-function episodeKey(chapter: Chapter, arcs: ReadonlySet<string>): string | undefined {
-    const title = chapter.title?.trim() ?? "";
-    const label = CHAPTER_LABEL.exec(title);
-    if (!label || Number(label[1]) !== chapter.chapNum) return undefined;
-
-    const remainder = title.slice(label[0].length);
-    const suffix = arcs.has(chapter.chapterId) ? remainder.replace(/\s+\(part\s+\d+\)\s*$/i, "") : remainder;
-    // Parts, volume labels, and extras can share a number with a regular chapter.
-    if (/\b(?:part|pt|vol(?:ume)?|book)\.?\s*(?:\d+|[ivxlcdm]+)\b/i.test(suffix)
-        || /\b(?:afterword|author(?:'s)? review|spin[ -]?off|untold stories)\b/i.test(suffix)) return undefined;
-    const seasons = [...suffix.matchAll(/\b(?:s|season\s*)(\d+)\b/gi)];
-    if (seasons.length > 1) return undefined;
-    // Groups use "Chapter" and "Episode" for the same numbered release.
-    return seasons[0]?.[1] ?? "";
-}
-
-function oneVersionPerEpisode(chapters: Chapter[], preferredGroup: string, keyFor: (chapter: Chapter) => string | undefined): Chapter[] {
+function preferredGroupChapters(
+    chapters: AtsuChaptersResponse["chapters"],
+    groups: ReadonlyMap<string, string>,
+    preferredGroup: string,
+): AtsuChaptersResponse["chapters"] {
     const name = normalizedGroupName(preferredGroup);
-    const preferred = (chapter: Chapter) => name !== "" && normalizedGroupName(chapter.group ?? "") === name;
-    const selected = new Map<string, Chapter>();
-    const hidden = new Set<Chapter>();
+    const groupKey = (chapter: AtsuChaptersResponse["chapters"][number]) =>
+        chapter.scanlationMangaId ? `group:${chapter.scanlationMangaId}` : `upload:${chapter.id}`;
+    const coverage = new Map<string, Set<number>>();
     for (const chapter of chapters) {
-        const episode = keyFor(chapter);
-        if (episode === undefined || chapter.chapNum <= 0) continue;
-        const key = JSON.stringify([chapter.chapNum, chapter.volume, chapter.langCode, episode]);
-        const previous = selected.get(key);
-        // Of equally preferred uploads, keep the one Paperback normally lists first.
-        if (previous && preferred(previous) && !preferred(chapter)) {
-            hidden.add(chapter);
-        } else {
-            if (previous) hidden.add(previous);
-            selected.set(key, chapter);
+        if (chapter.number <= 0) continue;
+        const key = groupKey(chapter);
+        const numbers = coverage.get(key) ?? new Set<number>();
+        numbers.add(chapter.number);
+        coverage.set(key, numbers);
+    }
+
+    const selected = new Map<number, { key: string; preferred: boolean; coverage: number }>();
+    for (const chapter of chapters) {
+        if (chapter.number <= 0) continue;
+        const key = groupKey(chapter);
+        const preferred = name !== "" && normalizedGroupName(groups.get(chapter.scanlationMangaId ?? "") ?? "") === name;
+        const count = coverage.get(key)?.size ?? 0;
+        const previous = selected.get(chapter.number);
+        if (!previous || (preferred && !previous.preferred) || (preferred === previous.preferred && count > previous.coverage)) {
+            selected.set(chapter.number, { key, preferred, coverage: count });
         }
     }
-    return chapters.filter((chapter) => !hidden.has(chapter));
+
+    // Keep all uploads from the selected group in case it published a chapter in parts.
+    return chapters.filter((chapter) => chapter.number <= 0 || selected.get(chapter.number)?.key === groupKey(chapter));
 }
 
 export class Atsumaru extends PopmangoSource {
@@ -196,7 +162,7 @@ export class Atsumaru extends PopmangoSource {
         }, {
             id: "reading",
             header: "Chapter translations",
-            footer: "Use the group name from the chapter list. With one version per chapter on, Atsumaru keeps another upload when your preferred group is unavailable. Refresh the chapter list after changing this setting.",
+            footer: "Enter a group name as shown in the chapter list, such as Asura or Flame. When that group is missing a chapter, Atsumaru uses the available group with the most chapters for that title. Leave the name blank to use that fallback automatically. Refresh the chapter list after changing these settings.",
             rows: [
                 inputRow(PREFERRED_GROUP_KEY, {
                     label: "Preferred group",
@@ -204,7 +170,7 @@ export class Atsumaru extends PopmangoSource {
                     set: (value) => this.settings.set(PREFERRED_GROUP_KEY, value),
                 }),
                 switchRow(ONE_VERSION_KEY, {
-                    label: "One version per chapter",
+                    label: "Only show preferred group",
                     get: () => this.settings.boolean(ONE_VERSION_KEY, false),
                     set: (value) => this.settings.set(ONE_VERSION_KEY, value),
                 }),
@@ -308,7 +274,11 @@ export class Atsumaru extends PopmangoSource {
         const url = URL(SITE).addPathComponent("api/manga/allChapters").setQueryItem("mangaId", manga.id).build();
         const result = await json<AtsuChaptersResponse>(url);
         const sorted = [...result.chapters].sort((a, b) => a.number - b.number);
-        const chapters = sorted.map((chapter, index): Chapter => ({
+        const chapters = this.settings.boolean(ONE_VERSION_KEY, false)
+            ? preferredGroupChapters(sorted, groups, this.settings.string(PREFERRED_GROUP_KEY, ""))
+            : sorted;
+        const sortingIndices = new Map(sorted.map(({ id }, index) => [id, index + 1]));
+        return chapters.map((chapter): Chapter => ({
             chapterId: chapter.id,
             sourceManga,
             chapNum: chapter.number,
@@ -316,20 +286,8 @@ export class Atsumaru extends PopmangoSource {
             publishDate: new Date(chapter.createdAt),
             langCode: "en",
             group: groups.get(chapter.scanlationMangaId ?? ""),
-            sortingIndex: index + 1,
+            sortingIndex: sortingIndices.get(chapter.id),
         }));
-        const preferredGroup = this.settings.string(PREFERRED_GROUP_KEY, "");
-        const arcs = arcSubtitles(sorted);
-        const keyFor = (chapter: Chapter) => episodeKey(chapter, arcs);
-        if (this.settings.boolean(ONE_VERSION_KEY, false)) {
-            return oneVersionPerEpisode(chapters, preferredGroup, keyFor);
-        }
-        return preferTranslation(
-            chapters,
-            preferredGroup,
-            (chapter) => chapter.group ? [chapter.group] : [],
-            keyFor,
-        );
     }
 
     protected override chapterFromIds(mangaId: string, chapterId: string): Chapter {

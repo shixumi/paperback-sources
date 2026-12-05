@@ -216,7 +216,7 @@ test('Atsumaru includes adult titles only after opting in and preserves their de
     assert.deepEqual(Array.from(resetSearch.results, ({ mangaId }) => mangaId), ['safe-fixture']);
 });
 
-test('Atsumaru prefers matching translations without moving other seasons or changing IDs', async () => {
+test('Atsumaru keeps upload order and IDs when group filtering is off', async () => {
     const { source } = loadSource('Atsumaru', (url) => {
         switch (url.pathname) {
             case '/manga/test-title':
@@ -233,15 +233,16 @@ test('Atsumaru prefers matching translations without moving other seasons or cha
     await setPreferredGroup(source, 'Reader’s Guild');
     const chapters = plain(await source.getChapters('test-title'));
     assert.deepEqual(chapters.map(({ id, sortingIndex }) => [id, sortingIndex]), [
-        ['other-upload', 1], ['first-upload', 2], ['other-season', 3], ['different-episode', 4],
+        ['first-upload', 1], ['other-upload', 2], ['other-season', 3], ['different-episode', 4],
     ]);
     const chapter = plain(await source.getChapterDetails('test-title', 'first-upload'));
     assert.equal(chapter.mangaId, 'test-title');
     assert.deepEqual(chapter.pages, ['https://cdn.atsu.moe/one.webp', 'https://cdn.atsu.moe/two.webp']);
 });
 
-test('Atsumaru can list one upload per episode while opening hidden uploads by ID', async () => {
+test('Atsumaru filters by group, fills gaps, and opens hidden uploads by ID', async () => {
     const extra = [
+        { id: 'unnumbered-extra', number: 0, title: 'Extra', scanlationMangaId: 'another' },
         { id: 'fallback-one', number: 3.5, title: 'Chapter 3.5', scanlationMangaId: 'alternate' },
         { id: 'fallback-two', number: 3.5, title: 'Ep. 3.5', scanlationMangaId: 'another' },
         { id: 'separate-part', number: 3.5, title: 'Chapter 3.5 Part 2', scanlationMangaId: 'another' },
@@ -253,7 +254,7 @@ test('Atsumaru can list one upload per episode while opening hidden uploads by I
         { id: 'split-one', number: 6, title: 'Chapter 6 Split Release (Part 1)', scanlationMangaId: 'preferred' },
         { id: 'split-two', number: 6, title: 'Chapter 6 Split Release (Part 2)', scanlationMangaId: 'preferred' },
     ].map((chapter) => ({ ...chapter, createdAt: 1700000000000 }));
-    const uploads = [atsuChapters[0], atsuChapters[2], atsuChapters[1], atsuChapters[3], ...extra];
+    const uploads = [extra[0], atsuChapters[0], atsuChapters[2], atsuChapters[1], atsuChapters[3], ...extra.slice(1)];
     const { source, reopen } = loadSource('Atsumaru', (url) => {
         switch (url.pathname) {
             case '/manga/test-title':
@@ -271,15 +272,15 @@ test('Atsumaru can list one upload per episode while opening hidden uploads by I
     const ids = async (extension) => plain(await extension.getChapters('test-title')).map(({ id }) => id);
     const [settings] = await (await source.getSourceMenu()).rows();
     const sections = await settings.form.sections();
-    const [, oneVersion] = await sections.find(({ id }) => id === 'reading').rows();
-    assert.equal(await oneVersion.value.get(), false);
+    const [, onlyPreferred] = await sections.find(({ id }) => id === 'reading').rows();
+    assert.equal(onlyPreferred.id, 'one_version_per_chapter');
+    assert.equal(await onlyPreferred.value.get(), false);
     assert.deepEqual(await ids(source), uploads.map(({ id }) => id));
 
     await setPreferredGroup(source, ' READER’S GUILD ');
-    await oneVersion.value.set(true);
+    await onlyPreferred.value.set(true);
     const expected = [
-        'first-upload', 'other-season', 'different-episode', 'fallback-two', 'separate-part',
-        'author-review', 'arc-one', 'arc-two', 'split-one', 'split-two',
+        'unnumbered-extra', 'first-upload', 'fallback-one', 'arc-one', 'arc-two', 'split-one', 'split-two',
     ];
     assert.deepEqual(await ids(source), expected);
     const restarted = reopen();
@@ -287,7 +288,12 @@ test('Atsumaru can list one upload per episode while opening hidden uploads by I
     const chapter = plain(await reopen().getChapterDetails('test-title', 'other-upload'));
     assert.deepEqual(chapter.pages, ['https://cdn.atsu.moe/one.webp']);
 
-    await oneVersion.value.set(false);
+    await setPreferredGroup(source, 'Group unavailable on this title');
+    assert.deepEqual(await ids(source), [
+        'unnumbered-extra', 'first-upload',
+        'fallback-one', 'next-chapter', 'chapter-five', 'split-one', 'split-two',
+    ]);
+    await onlyPreferred.value.set(false);
     assert.deepEqual(await ids(source), uploads.map(({ id }) => id));
 });
 
