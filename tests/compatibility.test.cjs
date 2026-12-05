@@ -119,7 +119,7 @@ const atsuManga = {
 };
 const atsuChapters = [
     { id: 'first-upload', number: 2, title: 'Chapter 2 (Season 1)', scanlationMangaId: 'preferred' },
-    { id: 'other-upload', number: 2, title: 'Chapter 2 S1: A new start', scanlationMangaId: 'alternate' },
+    { id: 'other-upload', number: 2, title: 'Episode 2 S1: A new start', scanlationMangaId: 'alternate' },
     { id: 'other-season', number: 2, title: 'Chapter 2 S2', scanlationMangaId: 'alternate' },
     { id: 'different-episode', number: 2, title: 'Ep. 1', scanlationMangaId: 'alternate' },
 ].map((chapter) => ({ ...chapter, createdAt: 1700000000000 }));
@@ -243,8 +243,10 @@ test('Atsumaru prefers matching translations without moving other seasons or cha
 test('Atsumaru can list one upload per episode while opening hidden uploads by ID', async () => {
     const extra = [
         { id: 'fallback-one', number: 3.5, title: 'Chapter 3.5', scanlationMangaId: 'alternate' },
-        { id: 'fallback-two', number: 3.5, title: 'Ch. 3.5', scanlationMangaId: 'another' },
+        { id: 'fallback-two', number: 3.5, title: 'Ep. 3.5', scanlationMangaId: 'another' },
         { id: 'separate-part', number: 3.5, title: 'Chapter 3.5 Part 2', scanlationMangaId: 'another' },
+        { id: 'author-review', number: 3.5, title: 'Episode 3.5 {Author Review}', scanlationMangaId: 'another' },
+        { id: 'next-chapter', number: 4, title: 'Chapter 4', scanlationMangaId: 'alternate' },
     ].map((chapter) => ({ ...chapter, createdAt: 1700000000000 }));
     const uploads = [atsuChapters[0], atsuChapters[2], atsuChapters[1], atsuChapters[3], ...extra];
     const { source, reopen } = loadSource('Atsumaru', (url) => {
@@ -270,7 +272,7 @@ test('Atsumaru can list one upload per episode while opening hidden uploads by I
 
     await setPreferredGroup(source, ' READER’S GUILD ');
     await oneVersion.value.set(true);
-    const expected = ['first-upload', 'other-season', 'different-episode', 'fallback-two', 'separate-part'];
+    const expected = ['first-upload', 'other-season', 'different-episode', 'fallback-two', 'separate-part', 'author-review', 'next-chapter'];
     assert.deepEqual(await ids(source), expected);
     const restarted = reopen();
     assert.deepEqual(await ids(restarted), expected);

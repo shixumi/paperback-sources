@@ -35,7 +35,7 @@ export const AtsumaruInfo = {
     ...sourceInfo({
         name: "Atsumaru",
         description: "Search and read comics from atsu.moe.",
-        version: "0.2.4",
+        version: "0.2.5",
         icon: "icon.png",
         language: "English",
         websiteBaseURL: SITE,
@@ -105,16 +105,17 @@ function searchFilter(query: SearchQuery, includeAdultTitles: boolean): string {
 
 function episodeKey(chapter: Chapter): string | undefined {
     const title = chapter.title?.trim() ?? "";
-    const label = /^(chapter|ch|episode|ep)\.?\s*#?\s*(\d+(?:\.\d+)?)(?!\w|\.\d)/i.exec(title);
-    if (!label?.[1] || Number(label[2]) !== chapter.chapNum) return undefined;
+    const label = /^(?:chapter|ch|episode|ep)\.?\s*#?\s*(\d+(?:\.\d+)?)(?!\w|\.\d)/i.exec(title);
+    if (!label || Number(label[1]) !== chapter.chapNum) return undefined;
 
     const suffix = title.slice(label[0].length);
-    // A split chapter or volume label can denote a different upload even when the numbers agree.
-    if (/\b(?:part|pt|vol(?:ume)?|book)\.?\s*(?:\d+|[ivxlcdm]+)\b/i.test(suffix)) return undefined;
+    // Parts, volume labels, and extras can share a number with a regular chapter.
+    if (/\b(?:part|pt|vol(?:ume)?|book)\.?\s*(?:\d+|[ivxlcdm]+)\b/i.test(suffix)
+        || /\b(?:afterword|author(?:'s)? review|spin[ -]?off|untold stories)\b/i.test(suffix)) return undefined;
     const seasons = [...suffix.matchAll(/\b(?:s|season\s*)(\d+)\b/gi)];
     if (seasons.length > 1) return undefined;
-    const kind = /^ch/i.test(label[1]) ? "chapter" : "episode";
-    return `${kind}:${seasons[0]?.[1] ?? ""}`;
+    // Groups use "Chapter" and "Episode" for the same numbered release.
+    return seasons[0]?.[1] ?? "";
 }
 
 function oneVersionPerEpisode(chapters: Chapter[], preferredGroup: string): Chapter[] {
