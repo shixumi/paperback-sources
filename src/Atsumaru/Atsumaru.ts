@@ -20,6 +20,7 @@ const PAGE_SIZE = 20;
 const INCLUDE_ADULT_TITLES_KEY = "atsumaru_include_adult_titles";
 const FILTER_CACHE_KEY = "atsumaru_search_filters";
 const ONE_VERSION_KEY = "one_version_per_chapter";
+const CHAPTER_LABEL = /^(?:chapter|ch|episode|ep)\.?\s*#?\s*(\d+(?:\.\d+)?)(?!\w|\.\d)/i;
 const FILTER_CACHE_AGE_MS = 60 * 60 * 1000;
 const SECTIONS = [
     { id: "popular", title: "Popular", type: DiscoverSectionType.simpleCarousel },
@@ -103,12 +104,42 @@ function searchFilter(query: SearchQuery, includeAdultTitles: boolean): string {
     return clauses.join(" && ");
 }
 
-function episodeKey(chapter: Chapter): string | undefined {
+function arcSubtitles(chapters: AtsuChaptersResponse["chapters"]): Set<string> {
+    const parts = chapters.flatMap((chapter) => {
+        const title = chapter.title?.trim() ?? "";
+        const label = CHAPTER_LABEL.exec(title);
+        if (!chapter.scanlationMangaId || !label || Number(label[1]) !== chapter.number) return [];
+        const subtitle = /^\s+(.+?)\s+\(part\s+(\d+)\)$/i.exec(title.slice(label[0].length));
+        if (!subtitle?.[1]?.trim()) return [];
+        const arc = normalizedGroupName(subtitle[1]);
+        const key = (number: number) => JSON.stringify([chapter.scanlationMangaId, arc, number]);
+        return [{ chapter, key, part: Number(subtitle[2]) }];
+    });
+    const byNumber = new Map<string, Set<number>>();
+    for (const { chapter, key, part } of parts) {
+        const number = key(chapter.number);
+        const entries = byNumber.get(number) ?? new Set<number>();
+        entries.add(part);
+        byNumber.set(number, entries);
+    }
+    const matchesPart = (number: string, part: number) => {
+        const entries = byNumber.get(number);
+        return entries?.size === 1 && entries.has(part);
+    };
+    // A story arc's part counter advances with the chapter number in the same group's releases.
+    return new Set(parts.filter(({ chapter, key, part }) => matchesPart(key(chapter.number), part)
+        && ((part > 1 && matchesPart(key(chapter.number - 1), part - 1))
+            || matchesPart(key(chapter.number + 1), part + 1)))
+        .map(({ chapter }) => chapter.id));
+}
+
+function episodeKey(chapter: Chapter, arcs: ReadonlySet<string>): string | undefined {
     const title = chapter.title?.trim() ?? "";
-    const label = /^(?:chapter|ch|episode|ep)\.?\s*#?\s*(\d+(?:\.\d+)?)(?!\w|\.\d)/i.exec(title);
+    const label = CHAPTER_LABEL.exec(title);
     if (!label || Number(label[1]) !== chapter.chapNum) return undefined;
 
-    const suffix = title.slice(label[0].length);
+    const remainder = title.slice(label[0].length);
+    const suffix = arcs.has(chapter.chapterId) ? remainder.replace(/\s+\(part\s+\d+\)\s*$/i, "") : remainder;
     // Parts, volume labels, and extras can share a number with a regular chapter.
     if (/\b(?:part|pt|vol(?:ume)?|book)\.?\s*(?:\d+|[ivxlcdm]+)\b/i.test(suffix)
         || /\b(?:afterword|author(?:'s)? review|spin[ -]?off|untold stories)\b/i.test(suffix)) return undefined;
@@ -118,13 +149,13 @@ function episodeKey(chapter: Chapter): string | undefined {
     return seasons[0]?.[1] ?? "";
 }
 
-function oneVersionPerEpisode(chapters: Chapter[], preferredGroup: string): Chapter[] {
+function oneVersionPerEpisode(chapters: Chapter[], preferredGroup: string, keyFor: (chapter: Chapter) => string | undefined): Chapter[] {
     const name = normalizedGroupName(preferredGroup);
     const preferred = (chapter: Chapter) => name !== "" && normalizedGroupName(chapter.group ?? "") === name;
     const selected = new Map<string, Chapter>();
     const hidden = new Set<Chapter>();
     for (const chapter of chapters) {
-        const episode = episodeKey(chapter);
+        const episode = keyFor(chapter);
         if (episode === undefined || chapter.chapNum <= 0) continue;
         const key = JSON.stringify([chapter.chapNum, chapter.volume, chapter.langCode, episode]);
         const previous = selected.get(key);
@@ -288,14 +319,16 @@ export class Atsumaru extends PopmangoSource {
             sortingIndex: index + 1,
         }));
         const preferredGroup = this.settings.string(PREFERRED_GROUP_KEY, "");
+        const arcs = arcSubtitles(sorted);
+        const keyFor = (chapter: Chapter) => episodeKey(chapter, arcs);
         if (this.settings.boolean(ONE_VERSION_KEY, false)) {
-            return oneVersionPerEpisode(chapters, preferredGroup);
+            return oneVersionPerEpisode(chapters, preferredGroup, keyFor);
         }
         return preferTranslation(
             chapters,
             preferredGroup,
             (chapter) => chapter.group ? [chapter.group] : [],
-            episodeKey,
+            keyFor,
         );
     }
 
