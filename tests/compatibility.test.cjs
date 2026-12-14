@@ -22,6 +22,7 @@ function loadSource(id, route, initialState = [], parser = cheerio) {
         'Request', 'Cookie', 'PagedResults', 'PartialSourceManga', 'SourceManga', 'MangaInfo',
         'Chapter', 'ChapterDetails', 'TagSection', 'Tag', 'DUIInputField', 'DUIBinding', 'DUISection',
         'DUIForm', 'DUINavigationButton', 'DUISelect', 'DUISwitch', 'DUISecureInputField', 'MangaProgress',
+        'DUIMultilineLabel',
     ];
     const app = {
         ...Object.fromEntries(identityFactories.map((name) => [`create${name}`, (value) => value])),
@@ -459,7 +460,7 @@ test('MangaBaka search keeps credentials private and supports canonical links', 
     assert.equal((await source.getMangaDetails('42')).mangaInfo.titles[0], 'A & B');
 });
 
-test('MangaBaka requires credentials and explicit submission to create a private entry', async () => {
+test('MangaBaka requires credentials and does not create an entry just by opening the form', async () => {
     const writes = [];
     const { source, reopen } = loadSource('MangaBaka', (url, request) => {
         assert.equal(request.headers['x-api-key'], 'fixture');
@@ -508,4 +509,62 @@ test('MangaBaka preserves imported data, advances once and retries unconfirmed w
     ]);
     assert.deepEqual(done, [7, 8.5, 8.5]);
     assert.deepEqual(retry, [9, 10]);
+    assert.match(await lastSync(source), /PATCH HTTP 429/);
+});
+
+async function lastSync(source) {
+    return (await (await source.getSourceMenu()).rows()).find(row => row.id === 'lastSync').value;
+}
+
+async function readFirstChapter(source) {
+    const result = [];
+    await source.processChapterReadActionQueue({
+        queuedChapterReadActions: async () => [{ mangaId: '42', chapterNumber: 1 }],
+        retryChapterReadAction: async () => result.push('retry'),
+        discardChapterReadAction: async () => result.push('done'),
+    });
+    return result;
+}
+
+test('MangaBaka adds a missing linked title privately on chapter one and skips a repeat', async () => {
+    let entry;
+    const writes = [];
+    const { source } = loadSource('MangaBaka', (url, request) => {
+        assert.equal(url.pathname, '/v1/my/library/42');
+        if (request.method === 'GET') return entry ? json({ data: entry }) : { status: 404 };
+        const body = JSON.parse(request.data);
+        writes.push([request.method, body]);
+        entry = { series_id: 42, ...body };
+        return { ...json({ data: true }), status: 201 };
+    }, [['secure:token', 'fixture']]);
+    assert.deepEqual(await readFirstChapter(source), ['done']);
+    assert.match(await lastSync(source), /Added privately/);
+    assert.deepEqual(await readFirstChapter(source), ['done']);
+    assert.match(await lastSync(source), /Already at 1/);
+    assert.deepEqual(writes, [['POST', { state: 'reading', is_private: true, progress_chapter: 1 }]]);
+});
+
+test('MangaBaka retries a rejected creation and only creates after a confirmed missing entry', async () => {
+    for (const status of [401, 403, 404, 429, 500, 200]) {
+        const calls = [];
+        const { source } = loadSource('MangaBaka', (_, request) => {
+            calls.push(request.method);
+            return request.method === 'GET' ? { status, data: '{"data":null}' } : { status: 400 };
+        }, [['secure:token', 'fixture']]);
+        assert.deepEqual(await readFirstChapter(source), ['retry']);
+        assert.deepEqual(calls, status === 404 ? ['GET', 'POST'] : ['GET']);
+    }
+});
+
+test('MangaBaka reports queue failures without exposing transport errors or creating entries', async () => {
+    const requests = [];
+    const { source, reopen } = loadSource('MangaBaka', (_, request) => {
+        requests.push(request.method);
+        throw new Error('sensitive transport details');
+    }, [['secure:token', 'fixture']]);
+    assert.match(await lastSync(source), /No chapter received/);
+    assert.deepEqual(await readFirstChapter(source), ['retry']);
+    assert.deepEqual(requests, ['GET']);
+    assert.match(await lastSync(reopen()), /Retry/);
+    assert.doesNotMatch(await lastSync(reopen()), /sensitive|fixture/);
 });

@@ -17,9 +17,10 @@ Use the [production install page](https://shixumi.github.io/paperback-sources/) 
 
 For each failure, record the source, title or chapter, exact message, and whether it happens again after refreshing. Keep private account data and session details out of the notes.
 
-## MangaBaka 0.1.0 preview
+## MangaBaka 0.1.1 preview
 
-- Confirm MangaBaka appears as a tracker on the App Store build. Keep AniList linked during verification.
+- The tester confirmed tracker discovery, sign-in and linking on 0.1.0. Automatic progress was not observed for a new title. Keep AniList linked during verification.
+- Link a test title absent from MangaBaka. Finish an unread chapter, exit the reader and check Last chapter sync in tracker settings. Verify the entry appears privately as Reading with the correct chapter. Repeat the chapter and check that no duplicate appears.
 - Enter a [personal access token](https://mangabaka.org/developers/guides/authenticate-with-a-token) in the secure field on the phone. Never include the token in a report. Verify the login survives a restart.
 - Find a title by name and by #ID. Confirm the selected edition, chapter and privacy match an existing entry. Linking alone must leave MangaBaka unchanged.
 - Use a test title to submit a new private entry. Verify status and fractional progress. Check that reading a later chapter advances it once and an earlier one leaves it unchanged.
