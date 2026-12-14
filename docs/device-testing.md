@@ -16,3 +16,14 @@ Use the [production install page](https://shixumi.github.io/paperback-sources/) 
 - **Comix preview.** Browse Trending and Most Followed, filter by format or status, then use a title's website link or Share button to open it in a browser.
 
 For each failure, record the source, title or chapter, exact message, and whether it happens again after refreshing. Keep private account data and session details out of the notes.
+
+## MangaBaka 0.1.1 preview
+
+- On iPhone, the tester confirmed discovery, sign-in, linking and progress retrieval on 0.1.0. Automatic tracking failed for a new title on 0.1.0 and worked on retest with 0.1.1. Offline recovery and the remaining checks below still need separate verification.
+- Link a test title absent from MangaBaka. Finish an unread chapter, exit the reader and check Last chapter sync in tracker settings. Verify the entry appears privately as Reading with the correct chapter. Repeat the chapter and check that no duplicate appears.
+- Enter a [personal access token](https://mangabaka.org/developers/guides/authenticate-with-a-token) in the secure field on the phone. Never include the token in a report. Verify the login survives a restart.
+- Find a title by name and by #ID. Confirm the selected edition, chapter and privacy match an existing entry. Linking alone must leave MangaBaka unchanged.
+- Use a test title to submit a new private entry. Verify status and fractional progress. Check that reading a later chapter advances it once and an earlier one leaves it unchanged.
+- Read offline, reconnect and verify the queued update. Check that notes, rating and lists stay intact. Repeat on a second source with matching chapter numbering.
+- Clear the token to sign out. Verify authenticated requests stop. Do not switch accounts with pending reads.
+- Record the outcome before release. OAuth, offsets, jump protection and automatic completion are outside this preview.
