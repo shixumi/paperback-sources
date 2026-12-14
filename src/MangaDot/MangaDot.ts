@@ -63,25 +63,35 @@ function api<T>(path: string): Promise<T> {
 
 // MangaDot groups by chapter number. Keep conflicting titles and volumes distinct,
 // while treating "Chapter 1.0" and "Episode 1" as labels for the same episode.
-function episodeKey(row: Upload): string {
+function episodeTitle(row: Upload): string {
     const title = (row.chapter_title ?? "").trim().toLowerCase();
     const label = /^(?:ch(?:apter)?|ep(?:isode)?)\.?\s*(\d+(?:\.\d+)?)$/.exec(title);
-    const name = label && Number(label[1]) === row.chapter_number ? "" : title;
-    return JSON.stringify([row.volume_number, row.chapter_number, name]);
+    return label && Number(label[1]) === row.chapter_number ? "" : title;
 }
 
 function selectUploads(rows: Upload[], preferences: string, single: boolean) {
+    // A team may supply the only descriptive title among several numbered
+    // labels. Only associate it when there is no competing title or extra.
+    const titles = new Map<string, Set<string>>();
+    const candidates = rows.filter(row => row.language === "en" && Number.isFinite(row.chapter_number)).map(row => {
+        const slot = JSON.stringify([row.volume_number, row.chapter_number]);
+        const title = episodeTitle(row);
+        if (!titles.has(slot)) titles.set(slot, new Set());
+        if (title) titles.get(slot)!.add(title);
+        return { row, slot, title };
+    });
     const preferred = preferences.split(",").map(normalizedGroupName).filter(Boolean);
     const coverage = new Map<string, Set<string>>();
     const episodes = new Map<string, { row: Upload; names: string[]; rank: number; team: string }[]>();
-    for (const row of rows) {
-        if (row.language !== "en" || !Number.isFinite(row.chapter_number)) continue;
+    for (const { row, slot, title } of candidates) {
         const names = row.groups?.map(group => group.name).filter(Boolean) ?? [];
         const fallback = row.group_name || row.scanlator_name;
         if (!names.length && fallback) names.push(fallback);
         const normalized = names.map(normalizedGroupName);
         const team = normalized.slice().sort().join("\n");
-        const key = episodeKey(row);
+        const special = /\b(extra|bonus|special|side[ -]?story|omake|prologue|epilogue|part|interlude|chapter|episode)\b/i;
+        const distinct = titles.get(slot)!.size > 1 || special.test(title);
+        const key = slot + (distinct ? title : "");
         if (team) {
             if (!coverage.has(team)) coverage.set(team, new Set());
             coverage.get(team)!.add(key);

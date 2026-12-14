@@ -27,7 +27,7 @@ In Kagane's source settings, enter a **Preferred group** to sort matching transl
 
 In MangaDot settings, **Single translation mode** is on by default. Enter **Preferred groups** in order, separated by commas (for example, Asura Scans, Reaper Scans). If none match, the team covering the most episodes of that series wins. Turn the switch off to see every English upload. Refresh the title and reopen the reader after changes.
 
-MangaDot sends Paperback one upload per matching chapter number, volume and normalized title. Different titles stay separate to protect extras. Reading history and downloads belong to individual uploads. Switching groups can therefore show a different read state.
+MangaDot matches English uploads by number and volume. A single descriptive title can match a generic label like “Chapter 1”. Conflicting titles and labeled extras stay separate. Reading history and downloads belong to individual uploads. Switching groups can therefore show a different read state.
 
 ## Install in Paperback
 

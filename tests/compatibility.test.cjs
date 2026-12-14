@@ -601,7 +601,7 @@ function dotUpload(id, number, group, title = 'Chapter ' + number) {
 test('MangaDot gives the reader one sequence and resolves each exact upload after restart', async () => {
     const rows = [
         dotUpload(4, 2, 'Backup'), dotUpload(1, 1, 'Backup'), dotUpload(2, 1, 'First', 'Episode 1.0'),
-        dotUpload(3, 2, 'Other'), dotUpload(5, 3, 'Backup'), dotUpload(6, 3, 'First'),
+        dotUpload(3, 2, 'Other'), dotUpload(5, 3, 'Backup'), dotUpload(6, 3, 'First', 'The Return'),
         { ...dotUpload(7, 4, 'Other'), groups: [{ name: 'Other' }, { name: 'Second' }] },
         dotUpload(8, 4, 'Backup'), { ...dotUpload(9, 1, 'First'), language: 'fr' },
     ];
