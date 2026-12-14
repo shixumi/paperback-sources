@@ -6,7 +6,7 @@ Three reading sources and a tracker preview for the **Paperback 0.8 App Store ap
 
 ## MangaBaka tracker preview
 
-The development build includes a standalone [MangaBaka](https://mangabaka.org/) tracker. Follow the [device checklist](docs/device-testing.md#mangabaka-011-preview) to test it locally. Link each title individually. The first reported read adds a missing entry privately as Reading. Existing progress only advances. The preview uses a personal access token and does not import your library.
+Install the standalone [MangaBaka](https://mangabaka.org/) tracker from the repository above. Enter a [personal access token](https://mangabaka.org/developers/guides/authenticate-with-a-token) in tracker settings and link each title individually. The first reported read adds a missing entry privately as Reading. Automatic updates only advance progress. The preview does not import your library.
 
 ## Published sources
 

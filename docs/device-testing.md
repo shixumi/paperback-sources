@@ -19,7 +19,7 @@ For each failure, record the source, title or chapter, exact message, and whethe
 
 ## MangaBaka 0.1.1 preview
 
-- The tester confirmed tracker discovery, sign-in and linking on 0.1.0. Automatic progress was not observed for a new title. Keep AniList linked during verification.
+- On iPhone, the tester confirmed discovery, sign-in, linking and progress retrieval on 0.1.0. Automatic tracking failed for a new title on 0.1.0 and worked on retest with 0.1.1. Offline recovery and the remaining checks below still need separate verification.
 - Link a test title absent from MangaBaka. Finish an unread chapter, exit the reader and check Last chapter sync in tracker settings. Verify the entry appears privately as Reading with the correct chapter. Repeat the chapter and check that no duplicate appears.
 - Enter a [personal access token](https://mangabaka.org/developers/guides/authenticate-with-a-token) in the secure field on the phone. Never include the token in a report. Verify the login survives a restart.
 - Find a title by name and by #ID. Confirm the selected edition, chapter and privacy match an existing entry. Linking alone must leave MangaBaka unchanged.
