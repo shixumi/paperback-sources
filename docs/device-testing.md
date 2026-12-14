@@ -27,3 +27,10 @@ For each failure, record the source, title or chapter, exact message, and whethe
 - Read offline, reconnect and verify the queued update. Check that notes, rating and lists stay intact. Repeat on a second source with matching chapter numbering.
 - Clear the token to sign out. Verify authenticated requests stop. Do not switch accounts with pending reads.
 - Record the outcome before release. OAuth, offsets, jump protection and automatic completion are outside this preview.
+
+## MangaDot
+
+- Browse Latest updates and load another page. Search for a common word and page through results.
+- With single translation mode enabled, choose a preferred group missing a middle episode. Refresh the title. Scroll forward and backward across the gap and verify the fallback and the return to the preferred group without repeating the episode.
+- Disable the mode, refresh and read an alternate upload. Re-enable it, refresh and reopen the reader. Check continuous reading again after restarting the app and with a previously downloaded alternative.
+- Verify an extra with the same number remains available and a downloaded chapter opens offline.

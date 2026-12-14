@@ -78,6 +78,7 @@ test('the manifest ships the expected Paperback 0.8 sources and capabilities', (
         ['MangaBaka', { site: 'https://mangabaka.org', chapters: false }],
         ['Atsumaru', { site: 'https://atsu.moe', chapters: true }],
         ['Kagane', { site: 'https://kagane.moe', chapters: true }],
+        ['MangaDot', { site: 'https://mangadot.to', chapters: true }],
         ['ComixPreview', { site: 'https://comix.to', chapters: false }],
     ]);
     assert.deepEqual(manifest.sources.map(({ id }) => id).sort(), [...expected.keys()].sort());
@@ -567,4 +568,71 @@ test('MangaBaka reports queue failures without exposing transport errors or crea
     assert.deepEqual(requests, ['GET']);
     assert.match(await lastSync(reopen()), /Retry/);
     assert.doesNotMatch(await lastSync(reopen()), /sensitive|fixture/);
+});
+
+test('MangaDot paginates search and latest updates and opens title details', async () => {
+    const manga = { id: 47, title: 'Example', photo: '/cover.webp', status: 'Ongoing' };
+    const { source } = loadSource('MangaDot', url => {
+        if (url.pathname === '/api/manga/47') return json({ manga });
+        assert.equal(url.pathname, '/api/search');
+        const params = url.searchParams;
+        if (params.has('search')) assert.equal(params.get('search'), 'A & B');
+        else assert.equal(params.get('sortBy'), 'latest');
+        if (params.has('cursor')) {
+            assert.equal(params.get('cursor'), 'next+/=');
+            return json({ manga_list: [], pagination: {} });
+        }
+        return json({ manga_list: [manga], pagination: { next_cursor: 'next+/=' } });
+    });
+    for (const load of [m => source.getViewMoreItems('latest', m), m => source.getSearchResults(search([], 'A & B'), m)]) {
+        const page = await load();
+        assert.equal(page.results[0].image, 'https://mangadot.to/cover.webp');
+        assert.equal(page.metadata, 'next+/=');
+        assert.equal((await load(page.metadata)).metadata, undefined);
+    }
+    assert.equal((await source.getMangaDetails('47')).mangaInfo.titles[0], 'Example');
+    assert.equal(source.getMangaShareUrl('47'), 'https://mangadot.to/manga/47');
+});
+
+function dotUpload(id, number, group, title = 'Chapter ' + number) {
+    return { id, chapter_number: number, group_name: group, chapter_title: title, source: 'user', language: 'en' };
+}
+
+test('MangaDot gives the reader one sequence and resolves each exact upload after restart', async () => {
+    const rows = [
+        dotUpload(4, 2, 'Backup'), dotUpload(1, 1, 'Backup'), dotUpload(2, 1, 'First', 'Episode 1.0'),
+        dotUpload(3, 2, 'Other'), dotUpload(5, 3, 'Backup'), dotUpload(6, 3, 'First'),
+        { ...dotUpload(7, 4, 'Other'), groups: [{ name: 'Other' }, { name: 'Second' }] },
+        dotUpload(8, 4, 'Backup'), { ...dotUpload(9, 1, 'First'), language: 'fr' },
+    ];
+    const { source, reopen } = loadSource('MangaDot', url => {
+        if (url.pathname === '/api/manga/47/chapters/list') {
+            assert.equal(url.searchParams.get('lang'), 'en');
+            return json(rows);
+        }
+        const id = Number(url.pathname.match(/^\/api\/uploads\/(\d+)\/images$/)[1]);
+        return json({ chapter: { id, manga_id: 47 }, next_chapter_id: 1, images: [{ url: '/' + id + '.webp' }] });
+    });
+    const ids = async reader => plain(await reader.getChapters('47')).map(c => c.id);
+    assert.deepEqual(await ids(source), ['user:1', 'user:4', 'user:5', 'user:8']);
+    await setPreferredGroup(source, ' FIRST, second ');
+    const sequence = await ids(reopen());
+    assert.deepEqual(sequence, ['user:2', 'user:4', 'user:6', 'user:7']);
+    for (const id of sequence) {
+        const details = await reopen().getChapterDetails('47', id);
+        assert.deepEqual(plain(details.pages), ['https://mangadot.to/' + id.split(':')[1] + '.webp']);
+    }
+    const [settings] = await (await source.getSourceMenu()).rows();
+    const [section] = await settings.form.sections();
+    await (await section.rows())[1].value.set(false);
+    assert.deepEqual(await ids(reopen()), ['user:2', 'user:1', 'user:4', 'user:3', 'user:6', 'user:5', 'user:7', 'user:8']);
+});
+
+test('MangaDot keeps extras, volumes and fractional chapters and rejects mismatched pages', async () => {
+    const { source } = loadSource('MangaDot', url => url.pathname.endsWith('/list') ? json([
+        dotUpload(1, 0, 'A'), dotUpload(2, 0, 'B', 'Bonus'), dotUpload(3, 0.5, 'A'),
+        { ...dotUpload(4, 0, 'A'), volume_number: 2 },
+    ]) : json({ chapter: { id: 1, manga_id: 99 }, images: [{ url: '/wrong.webp' }] }));
+    assert.deepEqual(plain(await source.getChapters('47')).map(c => c.chapNum), [0, 0, 0, 0.5]);
+    await assert.rejects(source.getChapterDetails('47', 'user:1'), /did not return pages/);
 });
