@@ -1,8 +1,12 @@
 # Paperback sources
 
-Three extensions for the **Paperback 0.8 App Store app**, built with the official 0.8.7 extension SDK.
+Three reading sources and a tracker preview for the **Paperback 0.8 App Store app**, built with the official 0.8.7 extension SDK.
 
 [**Install on iPhone or iPad**](https://shixumi.github.io/paperback-sources/) · [Published version manifest](https://shixumi.github.io/paperback-sources/versioning.json)
+
+## MangaBaka tracker preview
+
+The development build includes a standalone [MangaBaka](https://mangabaka.org/) tracker. Follow the [device checklist](docs/device-testing.md#mangabaka-010-preview) to test it locally. Link each title individually. Reads update MangaBaka only. The preview uses a personal access token and does not import your library.
 
 ## Published sources
 

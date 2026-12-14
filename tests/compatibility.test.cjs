@@ -21,11 +21,15 @@ function loadSource(id, route, initialState = [], parser = cheerio) {
     const identityFactories = [
         'Request', 'Cookie', 'PagedResults', 'PartialSourceManga', 'SourceManga', 'MangaInfo',
         'Chapter', 'ChapterDetails', 'TagSection', 'Tag', 'DUIInputField', 'DUIBinding', 'DUISection',
-        'DUIForm', 'DUINavigationButton', 'DUISelect', 'DUISwitch',
+        'DUIForm', 'DUINavigationButton', 'DUISelect', 'DUISwitch', 'DUISecureInputField', 'MangaProgress',
     ];
     const app = {
         ...Object.fromEntries(identityFactories.map((name) => [`create${name}`, (value) => value])),
         createSourceStateManager: () => ({
+            keychain: {
+                retrieve: async (key) => store.get('secure:' + key),
+                store: async (key, value) => store.set('secure:' + key, value),
+            },
             retrieve: async (key) => store.get(key),
             store: async (key, value) => store.set(key, value),
         }),
@@ -70,6 +74,7 @@ test('the manifest ships the expected Paperback 0.8 sources and capabilities', (
     assert.deepEqual(manifest.builtWith, { toolchain: '0.8.7', types: '0.8.7' });
     const sources = new Map(manifest.sources.map((source) => [source.id, source]));
     const expected = new Map([
+        ['MangaBaka', { site: 'https://mangabaka.org', chapters: false }],
         ['Atsumaru', { site: 'https://atsu.moe', chapters: true }],
         ['Kagane', { site: 'https://kagane.moe', chapters: true }],
         ['ComixPreview', { site: 'https://comix.to', chapters: false }],
@@ -80,6 +85,7 @@ test('the manifest ships the expected Paperback 0.8 sources and capabilities', (
         assert.ok(source, `Installed source ID ${id} must remain available`);
         assert.equal(source.websiteBaseURL, site);
         assert.equal(Boolean(source.intents & 1), chapters);
+        if (id === 'MangaBaka') assert.equal(source.intents, 2 | 32);
         assert.match(source.version, /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/);
         assert.ok(read(`${id}/source.js`).length > 0);
         assert.equal(read(`${id}/includes/${source.icon}`).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
@@ -432,4 +438,74 @@ test('Comix preview falls back to /home and reads scripts when the parser omits 
     assert.deepEqual(Array.from(results.results, ({ mangaId }) => mangaId), ['first']);
     await assert.rejects(source.getViewMoreItems('follows'), /public lists are unavailable/);
     assert.deepEqual(requests, ['/', '/home']);
+});
+
+test('MangaBaka search keeps credentials private and supports canonical links', async () => {
+    const series = { id: 42, state: 'active', type: 'manga', content_rating: 'safe',
+        titles: [{ language: 'en', title: 'A & B', is_primary: true }] };
+    const { source } = loadSource('MangaBaka', (url, request) => {
+        assert.equal(url.origin, 'https://api.mangabaka.org');
+        assert.equal(request.headers['x-api-key'], undefined);
+        if (url.pathname === '/v2/series/42') return json({ data: series });
+        assert.equal(url.searchParams.get('q'), 'A & B');
+        return json({ data: [series, { ...series, id: 43, content_rating: 'erotica' }], pagination: { next: 'next' } });
+    }, [['secure:token', 'fixture']]);
+    const page = await source.getSearchResults(search([], 'A & B'));
+    assert.equal(page.metadata, 2);
+    assert.equal(page.results.length, 1);
+    assert.equal(page.results[0].title, 'A & B');
+    const match = await source.getSearchResults(search([], 'https://mangabaka.org/manga/42/A-B'));
+    assert.equal(match.results[0].mangaId, '42');
+    assert.equal((await source.getMangaDetails('42')).mangaInfo.titles[0], 'A & B');
+});
+
+test('MangaBaka requires credentials and explicit submission to create a private entry', async () => {
+    const writes = [];
+    const { source, reopen } = loadSource('MangaBaka', (url, request) => {
+        assert.equal(request.headers['x-api-key'], 'fixture');
+        assert.equal(url.pathname, '/v1/my/library/42');
+        if (request.method === 'GET') return { status: 404 };
+        writes.push([request.method, JSON.parse(request.data)]);
+        return { ...json({ data: true }), status: 201 };
+    });
+    await assert.rejects(source.getMangaProgress('42'), /token/);
+    const [token] = await (await source.getSourceMenu()).rows();
+    await token.value.set(' fixture ');
+    const form = await reopen().getMangaProgressManagementForm('42');
+    assert.equal(await (await (await form.sections())[0].rows())[2].value.get(), true);
+    assert.equal(writes.length, 0);
+    await form.onSubmit({ state: ['reading'], chapter: '3.5' });
+    assert.deepEqual(writes, [['POST', { state: 'reading', progress_chapter: 3.5, is_private: true }]]);
+    await token.value.set('');
+    await assert.rejects(source.getMangaProgress('42'), /token/);
+});
+
+test('MangaBaka preserves imported data, advances once and retries unconfirmed writes', async () => {
+    const entry = { series_id: 42, state: 'paused', progress_chapter: 8, is_private: false, rating: 93 };
+    const writes = [];
+    const { source } = loadSource('MangaBaka', (_, request) => {
+        if (request.method === 'GET') return json({ data: entry });
+        const patch = JSON.parse(request.data);
+        writes.push([request.method, patch]);
+        if (patch.progress_chapter === 10) return { status: 429 };
+        if (patch.progress_chapter === 9) return json({ data: false });
+        Object.assign(entry, patch);
+        return json({ data: true });
+    }, [['secure:token', 'fixture']]);
+    assert.equal((await source.getMangaProgress('42')).lastReadChapterNumber, 8);
+    await (await source.getMangaProgressManagementForm('42')).onSubmit({ chapter: '8' });
+    assert.equal(writes.length, 0);
+    const retry = [], done = [];
+    await source.processChapterReadActionQueue({
+        queuedChapterReadActions: async () => [7, 8.5, 8.5, 9, 10].map(chapterNumber => ({ mangaId: '42', chapterNumber })),
+        discardChapterReadAction: async a => done.push(a.chapterNumber),
+        retryChapterReadAction: async a => retry.push(a.chapterNumber),
+    });
+    assert.deepEqual(writes, [
+        ['PATCH', { progress_chapter: 8.5, state: 'reading' }],
+        ['PATCH', { progress_chapter: 9 }],
+        ['PATCH', { progress_chapter: 10 }],
+    ]);
+    assert.deepEqual(done, [7, 8.5, 8.5]);
+    assert.deepEqual(retry, [9, 10]);
 });

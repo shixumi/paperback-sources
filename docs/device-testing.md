@@ -16,3 +16,13 @@ Use the [production install page](https://shixumi.github.io/paperback-sources/) 
 - **Comix preview.** Browse Trending and Most Followed, filter by format or status, then use a title's website link or Share button to open it in a browser.
 
 For each failure, record the source, title or chapter, exact message, and whether it happens again after refreshing. Keep private account data and session details out of the notes.
+
+## MangaBaka 0.1.0 preview
+
+- Confirm MangaBaka appears as a tracker on the App Store build. Keep AniList linked during verification.
+- Enter a [personal access token](https://mangabaka.org/developers/guides/authenticate-with-a-token) in the secure field on the phone. Never include the token in a report. Verify the login survives a restart.
+- Find a title by name and by #ID. Confirm the selected edition, chapter and privacy match an existing entry. Linking alone must leave MangaBaka unchanged.
+- Use a test title to submit a new private entry. Verify status and fractional progress. Check that reading a later chapter advances it once and an earlier one leaves it unchanged.
+- Read offline, reconnect and verify the queued update. Check that notes, rating and lists stay intact. Repeat on a second source with matching chapter numbering.
+- Clear the token to sign out. Verify authenticated requests stop. Do not switch accounts with pending reads.
+- Record the outcome before release. OAuth, offsets, jump protection and automatic completion are outside this preview.
