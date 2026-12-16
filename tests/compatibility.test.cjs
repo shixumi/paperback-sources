@@ -238,6 +238,9 @@ test('Atsumaru keeps upload order and IDs when group filtering is off', async ()
                 throw new Error(`Unexpected Atsumaru URL ${url}`);
         }
     });
+    const [menu] = await (await source.getSourceMenu()).rows();
+    const [, toggle] = await (await menu.form.sections()).find(section => section.id === 'reading').rows();
+    await toggle.value.set(false);
     await setPreferredGroup(source, 'Reader’s Guild');
     const chapters = plain(await source.getChapters('test-title'));
     assert.deepEqual(chapters.map(({ id, sortingIndex }) => [id, sortingIndex]), [
@@ -261,6 +264,9 @@ test('Atsumaru filters by group, fills gaps, and opens hidden uploads by ID', as
         { id: 'arc-two', number: 5, title: 'Chapter 5 Story Arc (Part 2)', scanlationMangaId: 'preferred' },
         { id: 'split-one', number: 6, title: 'Chapter 6 Split Release (Part 1)', scanlationMangaId: 'preferred' },
         { id: 'split-two', number: 6, title: 'Chapter 6 Split Release (Part 2)', scanlationMangaId: 'preferred' },
+        { id: 'seven', number: 7, title: 'Chapter 7', scanlationMangaId: 'preferred' },
+        { id: 'seven-a', number: 7, title: 'Chapter 7: Dawn', scanlationMangaId: 'alternate' },
+        { id: 'seven-b', number: 7, title: 'Chapter 7: Dusk', scanlationMangaId: 'another' },
     ].map((chapter) => ({ ...chapter, createdAt: 1700000000000 }));
     const uploads = [extra[0], atsuChapters[0], atsuChapters[2], atsuChapters[1], atsuChapters[3], ...extra.slice(1)];
     const { source, reopen } = loadSource('Atsumaru', (url) => {
@@ -282,14 +288,13 @@ test('Atsumaru filters by group, fills gaps, and opens hidden uploads by ID', as
     const sections = await settings.form.sections();
     const [, onlyPreferred] = await sections.find(({ id }) => id === 'reading').rows();
     assert.equal(onlyPreferred.id, 'one_version_per_chapter');
-    assert.equal(await onlyPreferred.value.get(), false);
-    assert.deepEqual(await ids(source), uploads.map(({ id }) => id));
-
-    await setPreferredGroup(source, ' READER’S GUILD ');
-    await onlyPreferred.value.set(true);
-    const expected = [
-        'unnumbered-extra', 'first-upload', 'fallback-one', 'arc-one', 'arc-two', 'split-one', 'split-two',
-    ];
+    assert.equal(await onlyPreferred.value.get(), true);
+    const fallback = uploads.map(({ id }) => id).filter(id => !['first-upload', 'fallback-two'].includes(id));
+    assert.deepEqual(await ids(source), fallback);
+    await setPreferredGroup(source, 'Other Group, Reader’s Guild');
+    assert.deepEqual(await ids(source), fallback);
+    await setPreferredGroup(source, 'Missing, READER’S GUILD , Other Group');
+    const expected = uploads.map(({ id }) => id).filter(id => !['other-upload', 'fallback-two'].includes(id));
     assert.deepEqual(await ids(source), expected);
     const restarted = reopen();
     assert.deepEqual(await ids(restarted), expected);
@@ -297,12 +302,9 @@ test('Atsumaru filters by group, fills gaps, and opens hidden uploads by ID', as
     assert.deepEqual(chapter.pages, ['https://cdn.atsu.moe/one.webp']);
 
     await setPreferredGroup(source, 'Group unavailable on this title');
-    assert.deepEqual(await ids(source), [
-        'unnumbered-extra', 'first-upload',
-        'fallback-one', 'next-chapter', 'chapter-five', 'split-one', 'split-two',
-    ]);
+    assert.deepEqual(await ids(source), fallback);
     await onlyPreferred.value.set(false);
-    assert.deepEqual(await ids(source), uploads.map(({ id }) => id));
+    assert.deepEqual(await ids(reopen()), uploads.map(({ id }) => id));
 });
 
 test('Kagane Discover continues immediately after the first page', async () => {

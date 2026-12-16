@@ -21,7 +21,7 @@ The badges use version data published with each Pages build and may take a few m
 
 See the [device checklist](docs/device-testing.md) for iOS verification.
 
-In Atsumaru's source settings under **Chapter translations**, enter a **Preferred group** using the name shown in the chapter list, then turn on **Only show preferred group**. For each numbered chapter the preferred group missed, Atsumaru uses the available group with the most chapters for that title. If you leave the group blank, Atsumaru uses that fallback for every chapter. Refresh the title's chapter list after changing the settings.
+In Atsumaru’s **Chapter translations** settings, **Single translation mode** defaults to on. Enter **Preferred groups** in priority order, separated by commas. If none match, Atsumaru picks the group covering the most episodes. Separate seasons, parts and extras remain visible. Turn the switch off to restore all uploads. Refresh the title and reopen the reader after changes.
 
 In Kagane's source settings, enter a **Preferred group** to sort matching translations first. Atsumaru keeps the last available filter options when its filter service is unavailable. If Paperback requests Cloudflare verification, open the source and use its cloud icon before retrying.
 
