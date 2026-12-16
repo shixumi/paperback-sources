@@ -105,56 +105,118 @@ function searchFilter(query: SearchQuery, includeAdultTitles: boolean): string {
 
 type Upload = AtsuChaptersResponse["chapters"][number];
 
-function episodeLabel(chapter: Upload) {
+const CHAPTER_LABEL = /^(?:chapter|ch|episode|ep)\.?\s*#?\s*(\d+(?:\.\d+)?)(?!\w|\.\d)/i;
+
+function arcSubtitles(chapters: AtsuChaptersResponse["chapters"]): Set<string> {
+    const parts = chapters.flatMap((chapter) => {
+        const title = chapter.title?.trim() ?? "";
+        const label = CHAPTER_LABEL.exec(title);
+        if (!chapter.scanlationMangaId || !label || Number(label[1]) !== chapter.number) return [];
+        const subtitle = /^\s+(.+?)\s+\(part\s+(\d+)\)$/i.exec(title.slice(label[0].length));
+        if (!subtitle?.[1]?.trim()) return [];
+        const arc = normalizedGroupName(subtitle[1]);
+        const key = (number: number) => JSON.stringify([chapter.scanlationMangaId, arc, number]);
+        return [{ chapter, key, part: Number(subtitle[2]) }];
+    });
+    const byNumber = new Map<string, Set<number>>();
+    for (const { chapter, key, part } of parts) {
+        const number = key(chapter.number);
+        const entries = byNumber.get(number) ?? new Set<number>();
+        entries.add(part);
+        byNumber.set(number, entries);
+    }
+    const matchesPart = (number: string, part: number) => {
+        const entries = byNumber.get(number);
+        return entries?.size === 1 && entries.has(part);
+    };
+    // A story arc's part counter advances with the chapter number in the same group's releases.
+    return new Set(parts.filter(({ chapter, key, part }) => matchesPart(key(chapter.number), part)
+        && ((part > 1 && matchesPart(key(chapter.number - 1), part - 1))
+            || matchesPart(key(chapter.number + 1), part + 1)))
+        .map(({ chapter }) => chapter.id));
+}
+
+function episodeLabel(chapter: Upload, arcs: ReadonlySet<string>) {
     const title = (chapter.title ?? "").trim().toLowerCase();
-    const label = /^(?:chapter|ch|episode|ep)\.?\s*#?\s*(\d+(?:\.\d+)?)(?!\w|\.\d)/.exec(title);
-    if (label && Number(label[1]) !== chapter.number) return undefined;
-    const suffix = title.slice(label?.[0].length ?? 0).trim();
+    const label = CHAPTER_LABEL.exec(title);
+    if (!label) return undefined;
+    const relative = Number(label[1]);
+    let suffix = title.slice(label[0].length).trim();
+    if (arcs.has(chapter.id)) suffix = suffix.replace(/\s+\(part\s+\d+\)$/, "");
     const season = /^\(?(?:season|s)\s*(\d+)\b\)?/.exec(suffix);
-    const subtitle = suffix.slice(season?.[0].length ?? 0).replace(/^[\s:–—-]+/, "");
-    if (/\b(part|pt|vol|volume|book|extra|bonus|special|side[ -]?story|omake|prologue|epilogue|interlude|afterword|review|spin[ -]?off|season|s\d+|chapter|episode)\b/.test(subtitle)) return undefined;
-    return { slot: JSON.stringify([chapter.number, season?.[1]]), subtitle };
+    suffix = suffix.slice(season?.[0].length ?? 0).replace(/^[\s:–—-]+/, "");
+    const repeated = CHAPTER_LABEL.exec(suffix);
+    if (repeated) {
+        if (Number(repeated[1]) !== relative) return undefined;
+        suffix = suffix.slice(repeated[0].length).replace(/^[\s:–—-]+/, "");
+    }
+    if (/\b(?:part|pt|vol|volume|book|ch|chapter|ep|episode)(?=\d|\b)/.test(suffix)) return undefined;
+    if (/\b(extra|bonus|side[ -]?story|omake|prologue|epilogue|interlude|afterword|review|spin[ -]?off|season|s\d+|anniversary|summary|untold stories)\b/.test(suffix)) return undefined;
+    // "Special" can be an adjective in a subtitle. Require matching list positions
+    // and a bare counterpart before accepting this ambiguous wording.
+    const ambiguous = /\bspecial\b/.test(suffix);
+    if (ambiguous && (!/^special\s+[a-z]/.test(suffix) || /^special\s+(?:release|edition|event|chapter|episode|illustration|update|story)\b/.test(suffix))) return undefined;
+    return { slot: JSON.stringify([chapter.number, relative]), season: season?.[1], subtitle: suffix, ambiguous };
 }
 
 function preferredGroupChapters(chapters: Upload[], groups: ReadonlyMap<string, string>, preferences: string): Upload[] {
     const preferred = preferences.split(",").map(normalizedGroupName).filter(Boolean);
-    const titles = new Map<string, Set<string>>();
-    const candidates = [];
-    for (const chapter of chapters) {
-        if (chapter.number <= 0) continue;
-        const label = episodeLabel(chapter);
-        if (!label) continue;
-        const { slot, subtitle } = label;
-        if (!titles.has(slot)) titles.set(slot, new Set());
-        if (subtitle) titles.get(slot)!.add(subtitle);
-        candidates.push({ chapter, slot, subtitle });
-    }
-
+    const arcs = arcSubtitles(chapters);
+    const seasons = new Map<string, Set<string>>();
     const coverage = new Map<string, Set<string>>();
-    const episodes = new Map<string, Upload[]>();
-    for (const { chapter, slot, subtitle } of candidates) {
-        // Only associate bare labels with an unambiguous descriptive title.
-        const key = titles.get(slot)!.size > 1 ? slot + subtitle : slot;
-        if (!episodes.has(key)) episodes.set(key, []);
-        episodes.get(key)!.push(chapter);
-        const group = chapter.scanlationMangaId;
-        if (group) {
-            if (!coverage.has(group)) coverage.set(group, new Set());
-            coverage.get(group)!.add(key);
+    const candidates = chapters.map(chapter => {
+        if (chapter.number <= 0) return undefined;
+        const label = episodeLabel(chapter, arcs);
+        if (label?.season) {
+            if (!seasons.has(label.slot)) seasons.set(label.slot, new Set());
+            seasons.get(label.slot)!.add(label.season);
         }
-    }
+        return label;
+    });
+
+    // Missing season or title metadata may only bridge a single known value.
+    const titles = new Map<string, Set<string>>();
+    const slots = candidates.map(label => {
+        if (!label) return undefined;
+        const season = seasons.get(label.slot);
+        const slot = season && season.size > 1 ? label.slot + (label.season ?? "") : label.slot;
+        if (!titles.has(slot)) titles.set(slot, new Set());
+        if (label.subtitle) titles.get(slot)!.add(label.subtitle);
+        return slot;
+    });
+
+    const barePositions = new Set<string>();
+    candidates.forEach((label, i) => {
+        if (label?.subtitle === "" && Number.isFinite(chapters[i]!.index)) {
+            barePositions.add(JSON.stringify([slots[i], chapters[i]!.index]));
+        }
+    });
+    const episodes = new Map<string, Upload[]>();
+    chapters.forEach((chapter, index) => {
+        const slot = slots[index];
+        const label = candidates[index];
+        const ambiguous = label?.ambiguous && !barePositions.has(JSON.stringify([slot, chapter.index]));
+        const key = ambiguous ? undefined : slot && titles.get(slot)!.size > 1 ? slot + ":" + label!.subtitle : slot;
+        const group = chapter.scanlationMangaId;
+        // Even releases too ambiguous to filter contribute to team coverage.
+        if (group && chapter.number > 0) {
+            if (!coverage.has(group)) coverage.set(group, new Set());
+            coverage.get(group)!.add(key ?? String(chapter.number));
+        }
+        const episode = key ?? chapter.id;
+        if (!episodes.has(episode)) episodes.set(episode, []);
+        episodes.get(episode)!.push(chapter);
+    });
 
     const rank = (chapter: Upload) => {
         const index = preferred.indexOf(normalizedGroupName(groups.get(chapter.scanlationMangaId ?? "") ?? ""));
         return index < 0 ? preferred.length : index;
     };
     const count = (chapter: Upload) => coverage.get(chapter.scanlationMangaId ?? "")?.size ?? 0;
-    const hidden = new Set<Upload>();
-    for (const versions of episodes.values()) {
-        versions.sort((a, b) => rank(a) - rank(b) || count(b) - count(a) || a.id.localeCompare(b.id));
-        for (const version of versions.slice(1)) hidden.add(version);
-    }
-    return chapters.filter(chapter => !hidden.has(chapter));
+    // Map insertion order keeps the winning translation at the episode's first position.
+    return Array.from(episodes.values(), versions => versions.sort((a, b) =>
+        rank(a) - rank(b) || count(b) - count(a) ||
+        (a.scanlationMangaId ?? "").localeCompare(b.scanlationMangaId ?? "") || a.id.localeCompare(b.id))[0]!);
 }
 
 export class Atsumaru extends PopmangoSource {
@@ -298,7 +360,7 @@ export class Atsumaru extends PopmangoSource {
         const chapters = this.settings.boolean(ONE_VERSION_KEY, true)
             ? preferredGroupChapters(sorted, groups, this.settings.string(PREFERRED_GROUP_KEY, ""))
             : sorted;
-        const sortingIndices = new Map(sorted.map(({ id }, index) => [id, index + 1]));
+        const sortingIndices = new Map(chapters.map(({ id }, index) => [id, index + 1]));
         return chapters.map((chapter): Chapter => ({
             chapterId: chapter.id,
             sourceManga,
