@@ -34,7 +34,7 @@ export interface AtsuMangaPageResponse {
 }
 
 export interface AtsuChaptersResponse {
-    chapters: Array<{ id: string; number: number; title: string; createdAt: number; scanlationMangaId: string | null }>;
+    chapters: Array<{ id: string; number: number; index?: number; title: string; createdAt: number; scanlationMangaId: string | null }>;
 }
 
 export interface AtsuReadChapterResponse {

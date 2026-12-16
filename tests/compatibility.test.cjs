@@ -238,6 +238,9 @@ test('Atsumaru keeps upload order and IDs when group filtering is off', async ()
                 throw new Error(`Unexpected Atsumaru URL ${url}`);
         }
     });
+    const [menu] = await (await source.getSourceMenu()).rows();
+    const [, toggle] = await (await menu.form.sections()).find(section => section.id === 'reading').rows();
+    await toggle.value.set(false);
     await setPreferredGroup(source, 'Reader’s Guild');
     const chapters = plain(await source.getChapters('test-title'));
     assert.deepEqual(chapters.map(({ id, sortingIndex }) => [id, sortingIndex]), [
@@ -261,6 +264,9 @@ test('Atsumaru filters by group, fills gaps, and opens hidden uploads by ID', as
         { id: 'arc-two', number: 5, title: 'Chapter 5 Story Arc (Part 2)', scanlationMangaId: 'preferred' },
         { id: 'split-one', number: 6, title: 'Chapter 6 Split Release (Part 1)', scanlationMangaId: 'preferred' },
         { id: 'split-two', number: 6, title: 'Chapter 6 Split Release (Part 2)', scanlationMangaId: 'preferred' },
+        { id: 'seven', number: 7, title: 'Chapter 7', scanlationMangaId: 'preferred' },
+        { id: 'seven-a', number: 7, title: 'Chapter 7: Dawn', scanlationMangaId: 'alternate' },
+        { id: 'seven-b', number: 7, title: 'Chapter 7: Dusk', scanlationMangaId: 'another' },
     ].map((chapter) => ({ ...chapter, createdAt: 1700000000000 }));
     const uploads = [extra[0], atsuChapters[0], atsuChapters[2], atsuChapters[1], atsuChapters[3], ...extra.slice(1)];
     const { source, reopen } = loadSource('Atsumaru', (url) => {
@@ -282,14 +288,25 @@ test('Atsumaru filters by group, fills gaps, and opens hidden uploads by ID', as
     const sections = await settings.form.sections();
     const [, onlyPreferred] = await sections.find(({ id }) => id === 'reading').rows();
     assert.equal(onlyPreferred.id, 'one_version_per_chapter');
-    assert.equal(await onlyPreferred.value.get(), false);
-    assert.deepEqual(await ids(source), uploads.map(({ id }) => id));
-
-    await setPreferredGroup(source, ' READER’S GUILD ');
-    await onlyPreferred.value.set(true);
-    const expected = [
-        'unnumbered-extra', 'first-upload', 'fallback-one', 'arc-one', 'arc-two', 'split-one', 'split-two',
+    assert.equal(await onlyPreferred.value.get(), true);
+    const fallback = [
+        'unnumbered-extra', 'other-upload', 'other-season', 'different-episode', 'fallback-one',
+        'separate-part', 'author-review', 'next-chapter', 'chapter-five', 'split-one', 'split-two',
+        'seven', 'seven-a', 'seven-b',
     ];
+    const indices = async () => plain(await source.getChapters('test-title')).map(row => row.sortingIndex);
+    const order = fallback.map((_, index) => index + 1);
+    assert.deepEqual(await indices(), order);
+    assert.deepEqual(await ids(source), fallback);
+    await setPreferredGroup(source, 'Other Group, Reader’s Guild');
+    assert.deepEqual(await ids(source), fallback);
+    await setPreferredGroup(source, 'Missing, READER’S GUILD , Other Group');
+    const expected = [
+        'unnumbered-extra', 'first-upload', 'other-season', 'different-episode', 'fallback-one',
+        'separate-part', 'author-review', 'arc-one', 'arc-two', 'split-one', 'split-two',
+        'seven', 'seven-a', 'seven-b',
+    ];
+    assert.deepEqual(await indices(), order);
     assert.deepEqual(await ids(source), expected);
     const restarted = reopen();
     assert.deepEqual(await ids(restarted), expected);
@@ -297,12 +314,62 @@ test('Atsumaru filters by group, fills gaps, and opens hidden uploads by ID', as
     assert.deepEqual(chapter.pages, ['https://cdn.atsu.moe/one.webp']);
 
     await setPreferredGroup(source, 'Group unavailable on this title');
-    assert.deepEqual(await ids(source), [
-        'unnumbered-extra', 'first-upload',
-        'fallback-one', 'next-chapter', 'chapter-five', 'split-one', 'split-two',
-    ]);
+    assert.deepEqual(await ids(source), fallback);
     await onlyPreferred.value.set(false);
-    assert.deepEqual(await ids(source), uploads.map(({ id }) => id));
+    assert.deepEqual(await ids(reopen()), uploads.map(({ id }) => id));
+});
+
+function atsuFixture(rows) {
+    const chapters = rows.map(([id, number, title, scanlationMangaId, index]) =>
+        ({ id, number, title, scanlationMangaId, index, createdAt: 1700000000000 }));
+    return loadSource('Atsumaru', url => {
+        if (url.pathname === '/manga/test-title') return html(`window.mangaPage = ${JSON.stringify({ mangaPage: atsuManga })};`);
+        if (url.pathname === '/api/manga/allChapters') return json({ chapters });
+        throw new Error('Unexpected request');
+    }).source;
+}
+
+test('Atsumaru checks relative numbers, secondary labels and ambiguous seasons', async () => {
+    const source = atsuFixture([
+
+        ['regular', 14, 'Chapter 14', 'preferred'],
+        ['summary', 14, '14th Anniversary Story Summary', 'alternate'],
+        ['normal', 34, 'Chapter 34', 'alternate'],
+        ['repeat', 34, 'Chapter 34 Ep. 34', 'preferred'],
+        ['conflict', 34, 'Chapter 34 Ep. 33', 'alternate'],
+        ['s1', 35, 'Chapter 1 S1', 'preferred'],
+        ['s2', 35, 'Chapter 1 S2', 'preferred'],
+        ['unknown', 35, 'Ep. 1', 'alternate'],
+        ['finale', 725, 'Ep. 443 - Finale (45)', 'alternate'],
+        ['relative', 725, 'Chapter 443 S3', 'preferred'],
+        ['different', 725, 'Chapter 442 S3', 'alternate'],
+    ]);
+    await setPreferredGroup(source, 'Reader’s Guild');
+    assert.deepEqual(plain(await source.getChapters('test-title')).map(row => row.id),
+        ['regular', 'summary', 'repeat', 'conflict', 's1', 's2', 'unknown', 'relative', 'different']);
+});
+
+test('Atsumaru protects compact parts and requires extra evidence for ambiguous subtitles', async () => {
+    for (const [suffix, index, expected] of [
+        ['Part2', 59, 2], ['Pt2', 59, 2], ['Vol2', 59, 2], ['Special', 59, 2],
+        ['Special Honor', 59, 1], ['Special Honor', 60, 2], ['Special Honor', undefined, 2],
+    ]) {
+        const source = atsuFixture([
+            ['bare', 60, 'Chapter 60', 'preferred', 59],
+            ['other', 60, 'Chapter 60: ' + suffix, 'alternate', index],
+        ]);
+        assert.equal((await source.getChapters('test-title')).length, expected, suffix);
+    }
+});
+
+test('Atsumaru keeps tied teams consistent and counts releases without standard labels', async () => {
+    const rows = [
+        ['a1', 1, 'Chapter 1', 'preferred'], ['z1', 1, 'Chapter 1', 'alternate'],
+        ['z2', 2, 'Chapter 2', 'preferred'], ['a2', 2, 'Chapter 2', 'alternate'],
+    ];
+    const ids = async source => plain(await source.getChapters('test-title')).map(row => row.id);
+    assert.deepEqual(await ids(atsuFixture(rows)), ['z1', 'a2']);
+    assert.deepEqual(await ids(atsuFixture([...rows, ['third', 3, 'The Return', 'preferred']])), ['a1', 'z2', 'third']);
 });
 
 test('Kagane Discover continues immediately after the first page', async () => {
