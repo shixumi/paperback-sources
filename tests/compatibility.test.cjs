@@ -11,9 +11,8 @@ const json = (value) => ({ status: 200, headers: {}, data: JSON.stringify(value)
 const html = (data) => ({ status: 200, headers: {}, data });
 const plain = (value) => structuredClone(value);
 
-function loadSource(id, route, initialState = [], parser = cheerio) {
+function loadSource(id, route, initialState = []) {
     const store = new Map(initialState);
-    const responseInterceptorErrors = [];
     let now = Date.now();
     class TestDate extends Date {
         static now() { return now; }
@@ -40,21 +39,15 @@ function loadSource(id, route, initialState = [], parser = cheerio) {
             async schedule(request) {
                 const outbound = await options.interceptor.interceptRequest(request);
                 const response = await route(new URL(outbound.url), outbound);
-                try {
-                    return await options.interceptor.interceptResponse({ ...response, request: outbound });
-                } catch (error) {
-                    responseInterceptorErrors.push(error);
-                    throw error;
-                }
+                return await options.interceptor.interceptResponse({ ...response, request: outbound });
             },
         }),
     };
     const context = { App: app, Date: TestDate };
     runInNewContext(read(`${id}/source.js`).toString('utf8'), context, { filename: `${id}/source.js` });
     return {
-        source: new context.Sources[id](parser),
-        reopen: () => new context.Sources[id](parser),
-        responseInterceptorErrors,
+        source: new context.Sources[id](cheerio),
+        reopen: () => new context.Sources[id](cheerio),
         advance: (ms) => { now += ms; },
     };
 }
@@ -77,9 +70,7 @@ test('the manifest ships the expected Paperback 0.8 sources and capabilities', (
     const expected = new Map([
         ['MangaBaka', { site: 'https://mangabaka.org', chapters: false }],
         ['Atsumaru', { site: 'https://atsu.moe', chapters: true }],
-        ['Kagane', { site: 'https://kagane.moe', chapters: true }],
         ['MangaDot', { site: 'https://mangadot.to', chapters: true }],
-        ['ComixPreview', { site: 'https://comix.to', chapters: false }],
     ]);
     assert.deepEqual(manifest.sources.map(({ id }) => id).sort(), [...expected.keys()].sort());
     for (const [id, { site, chapters }] of expected) {
@@ -370,143 +361,6 @@ test('Atsumaru keeps tied teams consistent and counts releases without standard 
     const ids = async source => plain(await source.getChapters('test-title')).map(row => row.id);
     assert.deepEqual(await ids(atsuFixture(rows)), ['z1', 'a2']);
     assert.deepEqual(await ids(atsuFixture([...rows, ['third', 3, 'The Return', 'preferred']])), ['a1', 'z2', 'third']);
-});
-
-test('Kagane Discover continues immediately after the first page', async () => {
-    const { source } = loadSource('Kagane', (url) => {
-        assert.match(url.pathname, /\/search\/series$/);
-        const page = Number(url.searchParams.get('page'));
-        const size = Number(url.searchParams.get('size'));
-        const start = page * size;
-        const end = Math.min(start + size, 25);
-        return json({
-            content: Array.from({ length: Math.max(0, end - start) }, (_, index) => {
-                const number = start + index + 1;
-                return { series_id: `series-${number}`, title: `Series ${number}` };
-            }),
-            last: end === 25,
-        });
-    });
-
-    const first = await source.getViewMoreItems('popular');
-    assert.equal(first.results.length, 20);
-    const second = await source.getViewMoreItems('popular', first.metadata);
-    assert.deepEqual(plain(second.results.map(({ mangaId }) => mangaId)),
-        ['series-21', 'series-22', 'series-23', 'series-24', 'series-25']);
-    assert.equal(second.metadata, undefined);
-});
-
-test('Kagane refreshes a stale reader session once and distinguishes missing chapters from outages', async () => {
-    let tokenRequests = 0;
-    let chapterRequests = 0;
-    const { source } = loadSource('Kagane', (url, request) => {
-        assert.equal(request.headers.referer, 'https://kagane.moe/');
-        switch (url.pathname) {
-            case '/api/v2/series/test-title':
-                return json({ title: 'Test title', age_rating: 'Safe', translated_language: 'en' });
-            case '/api/v2/series/test-title/books/index':
-                return json({ count: 1, groups: [], fields: ['book_id', 'sort_no', 'chapter_no'], books: [['book-one', 1, '1']] });
-            case '/api/integrity':
-                tokenRequests++;
-                return json({ token: `fixture-${tokenRequests}`, exp: Date.now() / 1000 + 300 });
-            case '/api/v2/books/book-one':
-                chapterRequests++;
-                assert.equal(request.headers['x-integrity-token'], `fixture-${chapterRequests}`);
-                if (chapterRequests === 1) return { status: 401, headers: {}, data: '{}' };
-                return json({ access_token: 'fixture-page', cache_url: 'https://pages.kstatic.to', manifest: { pages: [{ page_no: 1, page_id: 'one', ext: 'webp' }] } });
-            case '/api/v2/books/missing':
-                return { status: 404, headers: {}, data: '{}' };
-            case '/api/v2/books/outage':
-                return { status: 503, headers: { server: 'cloudflare' }, data: '{}' };
-            default:
-                throw new Error(`Unexpected Kagane URL ${url}`);
-        }
-    });
-    const chapters = await source.getChapters('test-title');
-    assert.equal(chapters[0].id, 'book-one');
-    const chapter = plain(await source.getChapterDetails('test-title', 'book-one'));
-    assert.deepEqual(chapter.pages, ['https://pages.kstatic.to/api/v2/books/page/original/book-one/one.webp?token=fixture-page']);
-    await assert.rejects(source.getChapterDetails('test-title', 'missing'), /no longer lists this chapter/);
-    await assert.rejects(source.getChapterDetails('test-title', 'outage'), /temporarily unavailable/);
-    assert.equal(chapterRequests, 2);
-    assert.equal(tokenRequests, 2);
-});
-
-test('Kagane reports API challenges outside the response interceptor and retries after verification', async () => {
-    const mirror = 'https://kagane.org/';
-    const requests = [];
-    let challenged = true;
-    const { source, responseInterceptorErrors } = loadSource('Kagane', (url, request) => {
-        requests.push(url.href);
-        assert.equal(request.headers.referer, mirror);
-        if (!challenged) return json({ title: 'Test title', age_rating: 'Safe' });
-        return url.pathname === '/api/integrity'
-            ? { status: 403, headers: { 'cf-mitigated': 'challenge' }, data: 'Just a moment' }
-            : { status: 503, headers: { 'content-type': 'text/html' }, data: '<html><title>Just a moment</title></html>' };
-    }, [['kagane_mirror', 'kagane.org']]);
-
-    await assert.rejects(source.getChapterDetails('test-title', 'book-one'), /complete verification/);
-    assert.deepEqual(requests, [`${mirror}api/integrity`]);
-    await assert.rejects(source.getMangaDetails('test-title'), /complete verification/);
-    assert.deepEqual(responseInterceptorErrors, []);
-    assert.equal((await source.getCloudflareBypassRequestAsync()).url, mirror);
-
-    challenged = false;
-    assert.equal((await source.getMangaDetails('test-title')).id, 'test-title');
-    assert.equal(requests.filter((url) => url === `${mirror}api/v2/series/test-title`).length, 2);
-});
-
-test('Comix preview searches its public catalog and exposes the website link', async () => {
-    const title = { hid: 'sample', title: 'Test title', type: 'manhwa', status: 'releasing' };
-    const finished = { ...title, hid: 'finished', status: 'finished' };
-    const mangaTitle = { ...title, hid: 'manga', type: 'manga' };
-    const home = {
-        '["manga","top",{"type":"trending","days":1,"limit":50,"content_rating":["safe","suggestive"]}]': [title, finished],
-        '["manga","top",{"type":"follows","days":1,"limit":50,"content_rating":["safe","suggestive"]}]': [title, mangaTitle],
-    };
-    const { source } = loadSource('ComixPreview', (url) => {
-        const queries = url.pathname === '/' ? home : { '["manga","detail","sample"]': title };
-        return html(`<script id="initial-data" type="application/json">${JSON.stringify({ queries })}</script>`);
-    });
-    const filters = (await source.getSearchTags()).flatMap(({ tags }) => tags);
-    const selected = filters.filter(({ id }) => id === 'type:manhwa' || id === 'status:releasing');
-    assert.equal(selected.length, 2);
-    const results = await source.getSearchResults(search(selected, 'Test title'));
-    assert.deepEqual(Array.from(results.results, ({ mangaId }) => mangaId), ['sample']);
-    const manga = await source.getMangaDetails('sample');
-    assert.equal(manga.mangaInfo.additionalInfo['Comix website'], 'https://comix.to/title/sample');
-    await assert.rejects(source.getChapters('sample'), /Open the Comix website/);
-});
-
-test('Comix preview falls back to /home and reads scripts when the parser omits their text', async () => {
-    const parser = {
-        load(markup) {
-            const page = cheerio.load(markup);
-            return (selector) => {
-                const selection = page(selector);
-                if (selector === 'script#initial-data') selection.text = () => '';
-                return selection;
-            };
-        },
-    };
-    const requests = [];
-    const { source } = loadSource('ComixPreview', (url, request) => {
-        requests.push(url.pathname);
-        assert.equal(request.headers.accept, 'text/html');
-        if (url.pathname === '/') return html('<html><body>Comix</body></html>');
-        assert.equal(url.pathname, '/home');
-        const queries = {
-            '["manga","top",{"type":"trending","days":1}]': [{ hid: 'first', title: 'First & Second' }],
-        };
-        return html(`<script id="initial-data" type="application/json">${JSON.stringify({ queries })}</script>`);
-    }, [], parser);
-
-    const trending = await source.getViewMoreItems('trending');
-    assert.deepEqual(Array.from(trending.results, ({ mangaId }) => mangaId), ['first']);
-    const results = await source.getSearchResults(search([], 'First & Second'));
-    assert.deepEqual(Array.from(results.results, ({ mangaId }) => mangaId), ['first']);
-    await assert.rejects(source.getViewMoreItems('follows'), /public lists are unavailable/);
-    assert.deepEqual(requests, ['/', '/home']);
 });
 
 test('MangaBaka search keeps credentials private and supports canonical links', async () => {
