@@ -2,8 +2,8 @@
   "name": "paperback-three-sources-08",
   "version": "0.8.0",
   "private": true,
-  "repositoryName": "Kagane, Atsumaru, MangaDot, and Comix",
-  "description": "Four manga sources for the Paperback 0.8 App Store release",
+  "repositoryName": "Atsumaru and MangaBaka",
+  "description": "Atsumaru and the MangaBaka tracker preview for the Paperback 0.8 App Store release",
   "license": "GPL-3.0-or-later",
   "scripts": {
     "build": "paperback bundle && node site/render.mjs",
