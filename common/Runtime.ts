@@ -201,13 +201,17 @@ class ApplicationRuntime {
         // failure even though the request itself resolved: a reader who hits a
         // challenge, clears it and comes straight back would otherwise be
         // handed the stored challenge page and see nothing change.
+        const discardIfCurrent = () => {
+            // A slower request can fail after its replacement has succeeded.
+            if (this.inFlight.get(key)?.response === response) this.inFlight.delete(key);
+        };
         void response.then(
             ([settled]) => {
                 if (settled.status < 200 || settled.status >= 300) {
-                    this.inFlight.delete(key);
+                    discardIfCurrent();
                 }
             },
-            () => this.inFlight.delete(key),
+            discardIfCurrent,
         );
 
         this.prune(now);

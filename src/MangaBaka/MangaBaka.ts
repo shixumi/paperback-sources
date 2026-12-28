@@ -3,7 +3,7 @@ import { ContentRating, SourceIntents, type SourceInfo, type SearchRequest, type
     type MangaProgressProviding, type TrackerActionQueue } from "@paperback/types";
 
 export const MangaBakaInfo: SourceInfo = {
-    name: "MangaBaka", author: "shixumi", version: "0.1.1", icon: "icon.png",
+    name: "MangaBaka", author: "shixumi", version: "0.1.2", icon: "icon.png",
     description: "Track chapters on MangaBaka (preview)",
     websiteBaseURL: "https://mangabaka.org", contentRating: ContentRating.MATURE,
     intents: SourceIntents.MANGA_TRACKING | SourceIntents.SETTINGS_UI
@@ -139,7 +139,7 @@ export class MangaBaka implements Searchable, MangaProgressProviding {
 
     private async entry(id: string) {
         const item = (await this.request<Entry>(libraryPath(id)))?.data;
-        if (item && (String(item.series_id) !== id || !statuses.includes(item.state)
+        if (item !== undefined && (String(item.series_id) !== id || !statuses.includes(item.state)
             || !(item.progress_chapter === null || Number.isFinite(item.progress_chapter)))) {
             throw new TrackerError("Unexpected MangaBaka library entry");
         }
@@ -221,7 +221,17 @@ export class MangaBaka implements Searchable, MangaProgressProviding {
         }
     }
 
+    // Serialize read-modify-write cycles across overlapping Paperback callbacks.
+    private pendingSync = Promise.resolve();
+
     async processChapterReadActionQueue(queue: TrackerActionQueue) {
+        const run = this.pendingSync.then(() => this.drainQueue(queue));
+        // Report errors to this caller while letting later queues proceed.
+        this.pendingSync = run.catch(() => undefined);
+        return run;
+    }
+
+    private async drainQueue(queue: TrackerActionQueue) {
         for (const action of await queue.queuedChapterReadActions()) {
             let message: string;
             try {
