@@ -35,7 +35,7 @@ export const AtsumaruInfo = {
     ...sourceInfo({
         name: "Atsumaru",
         description: "Search and read comics from atsu.moe.",
-        version: "0.2.7",
+        version: "0.2.8",
         icon: "icon.png",
         language: "English",
         websiteBaseURL: SITE,

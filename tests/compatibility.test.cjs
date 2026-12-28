@@ -437,10 +437,10 @@ async function lastSync(source) {
     return (await (await source.getSourceMenu()).rows()).find(row => row.id === 'lastSync').value;
 }
 
-async function readFirstChapter(source) {
+async function readChapter(source, chapterNumber = 1) {
     const result = [];
     await source.processChapterReadActionQueue({
-        queuedChapterReadActions: async () => [{ mangaId: '42', chapterNumber: 1 }],
+        queuedChapterReadActions: async () => [{ mangaId: '42', chapterNumber }],
         retryChapterReadAction: async () => result.push('retry'),
         discardChapterReadAction: async () => result.push('done'),
     });
@@ -458,9 +458,9 @@ test('MangaBaka adds a missing linked title privately on chapter one and skips a
         entry = { series_id: 42, ...body };
         return { ...json({ data: true }), status: 201 };
     }, [['secure:token', 'fixture']]);
-    assert.deepEqual(await readFirstChapter(source), ['done']);
+    assert.deepEqual(await readChapter(source), ['done']);
     assert.match(await lastSync(source), /Added privately/);
-    assert.deepEqual(await readFirstChapter(source), ['done']);
+    assert.deepEqual(await readChapter(source), ['done']);
     assert.match(await lastSync(source), /Already at 1/);
     assert.deepEqual(writes, [['POST', { state: 'reading', is_private: true, progress_chapter: 1 }]]);
 });
@@ -472,7 +472,7 @@ test('MangaBaka retries a rejected creation and only creates after a confirmed m
             calls.push(request.method);
             return request.method === 'GET' ? { status, data: '{"data":null}' } : { status: 400 };
         }, [['secure:token', 'fixture']]);
-        assert.deepEqual(await readFirstChapter(source), ['retry']);
+        assert.deepEqual(await readChapter(source), ['retry']);
         assert.deepEqual(calls, status === 404 ? ['GET', 'POST'] : ['GET']);
     }
 });
@@ -484,8 +484,65 @@ test('MangaBaka reports queue failures without exposing transport errors or crea
         throw new Error('sensitive transport details');
     }, [['secure:token', 'fixture']]);
     assert.match(await lastSync(source), /No chapter received/);
-    assert.deepEqual(await readFirstChapter(source), ['retry']);
+    assert.deepEqual(await readChapter(source), ['retry']);
     assert.deepEqual(requests, ['GET']);
     assert.match(await lastSync(reopen()), /Retry/);
     assert.doesNotMatch(await lastSync(reopen()), /sensitive|fixture/);
+});
+
+test('MangaBaka retries malformed library entries without writing', async () => {
+    for (const data of [false, 0, '', null, {}]) {
+        const calls = [];
+        const { source } = loadSource('MangaBaka', (_, request) => {
+            calls.push(request.method);
+            return json({ data });
+        }, [['secure:token', 'fixture']]);
+        assert.deepEqual(await readChapter(source), ['retry']);
+        assert.deepEqual(calls, ['GET']);
+    }
+});
+
+test('MangaBaka keeps overlapping queues from rolling progress back', async () => {
+    const entry = { series_id: 42, state: 'reading', progress_chapter: 3 };
+    const writes = [];
+    const { source } = loadSource('MangaBaka', async (_, request) => {
+        if (request.method === 'GET') return json({ data: entry });
+        const chapter = JSON.parse(request.data).progress_chapter;
+        if (chapter === 4) await new Promise(setImmediate);
+        writes.push(chapter);
+        entry.progress_chapter = chapter;
+        return json({ data: true });
+    }, [['secure:token', 'fixture']]);
+    const results = await Promise.all([4, 5, 4].map(n => readChapter(source, n)));
+    assert.deepEqual(results, [['done'], ['done'], ['done']]);
+    assert.deepEqual(writes, [4, 5]);
+});
+
+test('MangaBaka resumes syncing after a queue callback rejects', async () => {
+    const { source } = loadSource('MangaBaka', () => json({
+        data: { series_id: 42, state: 'reading', progress_chapter: 3 },
+    }), [['secure:token', 'fixture']]);
+    await assert.rejects(source.processChapterReadActionQueue({
+        queuedChapterReadActions: async () => { throw new Error('queue unavailable'); },
+    }), /queue unavailable/);
+    assert.deepEqual(await readChapter(source), ['done']);
+});
+
+test('Atsumaru retains a newer title response when an expired request fails late', async () => {
+    const pending = Promise.withResolvers();
+    let calls = 0;
+    const { source, advance } = loadSource('Atsumaru', () => {
+        if (++calls === 1) return pending.promise;
+        return html('window.mangaPage = ' + JSON.stringify({ mangaPage: atsuManga }) + ';');
+    });
+    const open = () => source.getMangaDetails('test-title');
+    const first = assert.rejects(open());
+    await new Promise(setImmediate);
+    assert.equal(calls, 1);
+    advance(5100);
+    await open();
+    pending.resolve({ status: 404, data: '', headers: {} });
+    await first;
+    await open();
+    assert.equal(calls, 2);
 });
