@@ -8,11 +8,12 @@ Atsumaru and the MangaBaka tracker preview for the **Paperback 0.8 App Store app
 
 Install the standalone [MangaBaka](https://mangabaka.org/) tracker from the repository above. Enter a [personal access token](https://mangabaka.org/developers/guides/authenticate-with-a-token) in tracker settings and link each title individually. The first reported read adds a missing entry privately as Reading. Automatic updates only advance progress. The preview does not import your library.
 
-## Published source
+## Published extensions
 
-| Source | Published version | What you can do |
+| Extension | Published version | What you can do |
 | --- | --- | --- |
-| Atsumaru | ![Published Atsumaru version](https://img.shields.io/endpoint?url=https%3A%2F%2Fshixumi.github.io%2Fpaperback-sources%2FAtsumaru%2Fpublished.json) | Browse and read with format, genre, and publication status filters. Choose a preferred translation group or show one upload per chapter. |
+| Atsumaru | ![Published Atsumaru version](https://img.shields.io/endpoint?url=https%3A%2F%2Fshixumi.github.io%2Fpaperback-sources%2FAtsumaru%2Fpublished.json) | Browse and read with format, genre, and publication status filters. Rank translation groups and keep split releases and extras visible. |
+| MangaBaka (tracker preview) | ![Published MangaBaka version](https://img.shields.io/endpoint?url=https%3A%2F%2Fshixumi.github.io%2Fpaperback-sources%2FMangaBaka%2Fpublished.json) | Sync chapter progress for individually linked titles. |
 
 The badges use version data published with each Pages build and may take a few minutes to reflect a release.
 
@@ -24,16 +25,16 @@ Atsumaru keeps the last available filter options when its filter service is unav
 
 ## Install in Paperback
 
-Open the [repository install page](https://shixumi.github.io/paperback-sources/) on your iPhone or iPad and tap **Add Repository to Paperback**. You can also paste the page URL into **Settings → Extensions → + → Source Repository**. Open the repository in Paperback and install Atsumaru.
+Open the [repository install page](https://shixumi.github.io/paperback-sources/) on your iPhone or iPad and tap **Add Repository to Paperback**. You can also paste the page URL into **Settings → Extensions → + → Source Repository**. Open the repository in Paperback and install Atsumaru, the MangaBaka tracker, or both.
 
 In Atsumaru's source settings, turn on **Content → Include adult titles** to include them in search and browsing. The switch is off by default and saves on your device. Paperback 0.8 can still apply its own content filter when opening a title.
 
 ## Install from your computer
 
-1. Open a terminal in the project folder. The downloadable ZIP includes `bundles/`. If you cloned the source from GitHub, build it first using the commands below.
-2. Run `node serve-local.mjs` on a trusted Wi-Fi network. This serves the prebuilt files, so it needs Node.js but no `npm install`.
+1. Clone the repository or extract the GitHub source ZIP. Open a terminal in the project folder. With Node.js 24, run `npm ci` and then `npm run check` to generate `bundles/`.
+2. Run `node serve-local.mjs` on a trusted Wi-Fi network.
 3. On your iPhone or iPad, connect to the same Wi-Fi. In Paperback, open **Settings → Extensions → + → Source Repository** and enter the `http://…:8080/` URL printed for that network. If your device cannot connect, make sure Paperback has local-network permission and Windows allows Node.js on your private network. Leave the terminal open while installing or refreshing extensions.
-4. Open the repository and install Atsumaru.
+4. Open the repository and install Atsumaru, the MangaBaka tracker, or both.
 
 For a permanent URL, place the contents of `bundles/` on a static HTTPS host. Add the directory URL containing `versioning.json`.
 

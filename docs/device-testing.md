@@ -15,7 +15,7 @@ Use the [production install page](https://shixumi.github.io/paperback-sources/) 
 
 For each failure, record the source, title or chapter, exact message, and whether it happens again after refreshing. Keep private account data and session details out of the notes.
 
-## MangaBaka 0.1.1 preview
+## MangaBaka tracker preview
 
 - On iPhone, the tester confirmed discovery, sign-in, linking and progress retrieval on 0.1.0. Automatic tracking failed for a new title on 0.1.0 and worked on retest with 0.1.1. Offline recovery and the remaining checks below still need separate verification.
 - Link a test title absent from MangaBaka. Finish an unread chapter, exit the reader and check Last chapter sync in tracker settings. Verify the entry appears privately as Reading with the correct chapter. Repeat the chapter and check that no duplicate appears.
